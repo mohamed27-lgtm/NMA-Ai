@@ -22,6 +22,33 @@ globalThis.fetch = async (url, init = {}) => {
   return b.chat(body);
 };
 
+
+// D1 وهمية بالذاكرة تدعم الاستعلامات التي يستخدمها الخادم فقط
+function fakeDB() {
+  const users = new Map(), meta = new Map();
+  const stmt = sql => ({
+    a: [], bind(...a) { this.a = a; return this; },
+    async first() {
+      if (sql.includes("FROM meta")) return meta.has(this.a[0]) ? { v: meta.get(this.a[0]) } : null;
+      if (sql.includes("WHERE email")) { for (const u of users.values()) if (u.email === this.a[0]) return { ...u }; return null; }
+      if (sql.includes("WHERE id")) { const u = users.get(this.a[0]); return u ? { id: u.id, email: u.email, name: u.name } : null; }
+      throw new Error("sql? " + sql);
+    },
+    async run() {
+      if (sql.startsWith("CREATE")) return {};
+      if (sql.startsWith("INSERT OR IGNORE INTO meta")) { if (!meta.has(this.a[0])) meta.set(this.a[0], this.a[1]); return {}; }
+      if (sql.startsWith("INSERT INTO users")) {
+        const [id, email, name, salt, hash, created] = this.a;
+        for (const u of users.values()) if (u.email === email) throw new Error("UNIQUE constraint failed: users.email");
+        users.set(id, { id, email, name, salt, hash, created }); return {};
+      }
+      if (sql.startsWith("DELETE FROM users")) { users.delete(this.a[0]); return {}; }
+      throw new Error("sql? " + sql);
+    },
+  });
+  return { users, prepare: stmt, async batch(list) { for (const x of list) await x.run(); return []; } };
+}
+
 const ENV = { GROQ_API_KEY: "gsk_SECRET1", GEMINI_API_KEY: "AIza_SECRET2", OPENROUTER_API_KEY: "sk-or-SECRET3" };
 let n = 0;
 const req = (body, ip, method = "POST", p = "/v1/chat/completions") =>
@@ -177,6 +204,59 @@ async function t(name, fn) {
     assert.strictEqual((await post({ prompt: "x" }, "4.4.4.7", { AI: { run: async () => ({}) } })).status, 503);
     let last; for (let i = 0; i < 5; i++) last = await post({ prompt: "x" }, "4.4.4.9");
     assert.strictEqual(last.status, 429);
+  });
+
+  await t("الحسابات: تسجيل ودخول وجلسة وحذف، ولا تُخزَّن كلمة المرور نصًا", async () => {
+    const DB = fakeDB(), E = { ...ENV, DB };
+    const call = (path, body, token, ip, method = "POST") => handle(new Request("https://proxy.test" + path, {
+      method, headers: { "content-type": "application/json", "cf-connecting-ip": ip || "6.6." + (++n0), ...(token ? { authorization: "Bearer " + token } : {}) }, body: method === "POST" ? JSON.stringify(body || {}) : undefined }), E);
+    assert.strictEqual((await (await handle(req(null, null, "GET", "/health"), E)).json()).auth, true);
+    // تحقق من المدخلات
+    assert.strictEqual((await call("/auth/signup", { name: "", email: "a@b.co", password: "12345678" })).status, 400);
+    assert.strictEqual((await call("/auth/signup", { name: "علي", email: "bad", password: "12345678" })).status, 400);
+    assert.strictEqual((await call("/auth/signup", { name: "علي", email: "a@b.co", password: "123" })).status, 400);
+    // تسجيل ناجح (البريد يُحوَّل لأحرف صغيرة)
+    let r = await call("/auth/signup", { name: "علي", email: "Ali@Test.com", password: "كلمة-سرية-قوية" });
+    assert.strictEqual(r.status, 201); const su = await r.json();
+    assert.ok(su.token.startsWith("v1.")); assert.strictEqual(su.user.email, "ali@test.com");
+    const stored = [...DB.users.values()][0];
+    assert.ok(!JSON.stringify(stored).includes("كلمة-سرية-قوية")); assert.ok(stored.hash.length > 30 && stored.salt.length > 10);
+    // تكرار البريد
+    assert.strictEqual((await call("/auth/signup", { name: "x", email: "ali@test.com", password: "12345678" })).status, 409);
+    // دخول
+    assert.strictEqual((await call("/auth/login", { email: "ali@test.com", password: "خطأ-خطأ-خطأ" })).status, 401);
+    assert.strictEqual((await call("/auth/login", { email: "no@test.com", password: "12345678" })).status, 401);
+    r = await call("/auth/login", { email: " ALI@test.com ", password: "كلمة-سرية-قوية" });
+    assert.strictEqual(r.status, 200); const li = await r.json();
+    // الجلسة
+    assert.strictEqual((await (await call("/auth/me", null, li.token, null, "GET")).json()).user.name, "علي");
+    assert.strictEqual((await call("/auth/me", null, "v1.x.y", null, "GET")).status, 401);
+    assert.strictEqual((await call("/auth/me", null, li.token.slice(0, -3) + "AAA", null, "GET")).status, 401);   // توقيع معدّل
+    // المسارات المحمية
+    behavior = { groq: { models: ["openai/gpt-oss-120b"], chat: () => sse("مرحبا") } };
+    const chat = token => handle(req({ messages: msgs }, "2.2.2." + (++n0)).clone(), E) && handle(new Request("https://proxy.test/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "2.2.2." + (++n0), ...(token ? { authorization: "Bearer " + token } : {}) }, body: JSON.stringify({ messages: msgs }) }), E);
+    assert.strictEqual((await chat(null)).status, 401);
+    assert.strictEqual((await chat("v1.bad.sig")).status, 401);
+    assert.strictEqual((await chat(li.token)).status, 200);
+    // حذف الحساب: كلمة مرور خاطئة ترفض، الصحيحة تحذف وتُبطل الجلسة
+    assert.strictEqual((await call("/auth/delete", { password: "غلط-غلط-غلط" }, li.token)).status, 403);
+    assert.strictEqual((await call("/auth/delete", { password: "كلمة-سرية-قوية" }, li.token)).status, 200);
+    assert.strictEqual(DB.users.size, 0);
+    assert.strictEqual((await chat(li.token)).status, 401);
+  });
+
+  await t("الحسابات: تقييد محاولات الدخول المتكررة", async () => {
+    const E = { ...ENV, DB: fakeDB() };
+    const login = () => handle(new Request("https://proxy.test/auth/login", { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "9.1.1.1" }, body: JSON.stringify({ email: "x@y.zz", password: "wrong-password" }) }), E);
+    let last; for (let i = 0; i < 9; i++) last = await login();
+    assert.strictEqual(last.status, 429);
+  });
+
+  await t("بلا قاعدة بيانات: الحسابات معطّلة والخدمة تعمل بلا تسجيل دخول", async () => {
+    behavior = { groq: { models: ["openai/gpt-oss-120b"], chat: () => sse("ok") } };
+    assert.strictEqual((await (await handle(req(null, null, "GET", "/health"), ENV)).json()).auth, false);
+    assert.strictEqual((await handle(req({ messages: msgs }), ENV)).status, 200);
+    assert.strictEqual((await handle(req({}, null, "POST", "/auth/login"), ENV)).status, 404);
   });
 
   await t("حد الاستخدام: أكثر من 20 طلبًا في الدقيقة من نفس العنوان -> 429، وعنوان آخر غير متأثر", async () => {

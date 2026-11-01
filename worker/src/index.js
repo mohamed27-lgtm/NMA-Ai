@@ -1,3 +1,5 @@
+import { authUser, handleAuth } from "./auth.js";
+
 /* NMA-Ai proxy: Cloudflare Worker يحتفظ بمفاتيح المزوّدين سرًّا ويمرّر طلبات المحادثة.
    واجهة متوافقة مع OpenAI:  GET /v1/models  و  POST /v1/chat/completions
    يجرّب المزوّدين بالترتيب (Groq ثم Gemini ثم OpenRouter) وينتقل للتالي عند الازدحام أو الخطأ. */
@@ -108,8 +110,7 @@ function sanitize(body) {
 
 // تحويل الكلام إلى نص عبر Whisper على Groq. الجسم: بايتات الصوت الخام (webm/ogg/mp4/wav) بنوع audio/*
 const AUDIO_EXT = { "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/aac": "m4a", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav" };
-async function transcribe(req, env) {
-  const ip = req.headers.get("cf-connecting-ip") || "unknown";
+async function transcribe(req, env, ip) {
   if (limited(ip)) return json(429, "طلبات كثيرة خلال دقيقة. انتظر قليلًا.", { "retry-after": "30" });
   if (!env.GROQ_API_KEY) return json(503, "خدمة تحويل الصوت غير مهيأة.");
   const type = (req.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
@@ -137,8 +138,8 @@ async function transcribe(req, env) {
 }
 
 // توليد صور بـ Cloudflare Workers AI (FLUX schnell). الجسم: {prompt}. الرد: {image: base64, mime}
-async function generateImage(req, env) {
-  const ip = req.headers.get("cf-connecting-ip") || "unknown", now = Date.now();
+async function generateImage(req, env, ip) {
+  const now = Date.now();
   const arr = (imgHits.get(ip) || []).filter(t => now - t < 60000); arr.push(now); imgHits.set(ip, arr);
   if (imgHits.size > 5000) for (const [k, v] of imgHits) if (now - v[v.length - 1] > 60000) imgHits.delete(k);
   if (arr.length > LIMITS.imagesPerMinute) return json(429, "طلبات رسم كثيرة. انتظر قليلًا.", { "retry-after": "30" });
@@ -164,18 +165,31 @@ export async function handle(req, env) {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
 
   if (url.pathname === "/" || url.pathname === "/health") {
-    return new Response(JSON.stringify({ ok: true, service: "nma-ai-proxy", providers: order(env).length }), {
+    return new Response(JSON.stringify({ ok: true, service: "nma-ai-proxy", providers: order(env).length, auth: !!env.DB }), {
       headers: { "content-type": "application/json", ...CORS },
     });
   }
   if (url.pathname === "/v1/models" && req.method === "GET") {
     return new Response(JSON.stringify({ data: [{ id: "nma-auto", object: "model" }] }), { headers: { "content-type": "application/json", ...CORS } });
   }
-  if (url.pathname === "/v1/images/generations" && req.method === "POST") return generateImage(req, env);
-  if (url.pathname === "/v1/audio/transcriptions" && req.method === "POST") return transcribe(req, env);
-  if (url.pathname !== "/v1/chat/completions" || req.method !== "POST") return json(404, "المسار غير موجود.");
+  if (url.pathname.startsWith("/auth/")) {
+    return env.DB ? handleAuth(req, env, url, CORS) : json(404, "الحسابات غير مفعّلة في هذه النسخة.");
+  }
+  const isChat = url.pathname === "/v1/chat/completions" && req.method === "POST";
+  const isImg = url.pathname === "/v1/images/generations" && req.method === "POST";
+  const isStt = url.pathname === "/v1/audio/transcriptions" && req.method === "POST";
+  if (!isChat && !isImg && !isStt) return json(404, "المسار غير موجود.");
 
-  const ip = req.headers.get("cf-connecting-ip") || "unknown";
+  // عند تفعيل الحسابات: لا خدمة بلا تسجيل دخول، والحد يُحسب لكل مستخدم لا لكل عنوان
+  let ip = req.headers.get("cf-connecting-ip") || "unknown";
+  if (env.DB) {
+    let user = null;
+    try { user = await authUser(req, env); } catch (e) { return json(503, "خدمة الحسابات غير متاحة مؤقتًا."); }
+    if (!user) return json(401, "سجّل الدخول للمتابعة.");
+    ip = "u:" + user.id;
+  }
+  if (isImg) return generateImage(req, env, ip);
+  if (isStt) return transcribe(req, env, ip);
   if (limited(ip)) return json(429, "طلبات كثيرة خلال دقيقة. انتظر قليلًا.", { "retry-after": "30" });
 
   let body;

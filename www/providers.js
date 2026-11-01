@@ -61,13 +61,15 @@
     return h;
   }
 
-  async function failFromResponse(res) {
+  async function failFromResponse(res, cfg) {
     var msg = "";
     try {
       var j = await res.json();
       msg = (j && j.error && (j.error.message || (typeof j.error === "string" ? j.error : ""))) || "";
     } catch (e) { /* ليس JSON */ }
     var s = res.status;
+    if (cfg && cfg.provider === "nma" && s === 401) return new ApiError("session", "انتهت جلستك. سجّل الدخول من جديد.", s);
+    if (cfg && cfg.provider === "nma" && s !== 429 && s < 500 && msg) return new ApiError(s === 413 ? "bad" : "bad", msg, s);
     if (s === 401 || s === 403 || (s === 400 && /api key|api_key|invalid key/i.test(msg)))
       return new ApiError("auth", "المفتاح غير صالح أو لا يملك الصلاحية. تحقق منه في الإعدادات.", s);
     if (s === 402) return new ApiError("quota", "رصيد الحساب غير كافٍ لهذا النموذج. جرّب نموذجًا مجانيًا.", s);
@@ -199,7 +201,7 @@
 
     try {
       var res = await fetch(url, { method: "POST", headers: headers(cfg, true), body: JSON.stringify(body), signal: req.signal });
-      if (!res.ok) throw await failFromResponse(res);
+      if (!res.ok) throw await failFromResponse(res, cfg);
       await readSSE(res, function (o) {
         if (o.error) {
           var em = typeof o.error === "string" ? o.error : (o.error.message || "");
@@ -228,9 +230,9 @@
     if (cfg.provider !== "nma") throw new ApiError("bad", "الإملاء الصوتي متاح مع الخدمة المدمجة فقط.");
     var base = baseOf(cfg), type = (blob.type || "audio/webm");
     var res;
-    try { res = await fetch(base.replace(/\/v1$/, "") + "/v1/audio/transcriptions?lang=ar", { method: "POST", headers: { "Content-Type": type.split(";")[0] }, body: blob, signal: signal }); }
+    try { res = await fetch(base.replace(/\/v1$/, "") + "/v1/audio/transcriptions?lang=ar", { method: "POST", headers: Object.assign({ "Content-Type": type.split(";")[0] }, headers(cfg)), body: blob, signal: signal }); }
     catch (e) { throw wrapNetwork(e); }
-    if (!res.ok) throw await failFromResponse(res);
+    if (!res.ok) throw await failFromResponse(res, cfg);
     var j = await res.json();
     return String(j.text || "").trim();
   }
@@ -239,15 +241,43 @@
   async function generateImage(cfg, prompt, signal) {
     if (cfg.provider !== "nma") throw new ApiError("bad", "توليد الصور متاح مع الخدمة المدمجة فقط.");
     var res;
-    try { res = await fetch(baseOf(cfg).replace(/\/v1$/, "") + "/v1/images/generations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: prompt }), signal: signal }); }
+    try { res = await fetch(baseOf(cfg).replace(/\/v1$/, "") + "/v1/images/generations", { method: "POST", headers: headers(cfg, true), body: JSON.stringify({ prompt: prompt }), signal: signal }); }
     catch (e) { throw wrapNetwork(e); }
-    if (!res.ok) throw await failFromResponse(res);
+    if (!res.ok) throw await failFromResponse(res, cfg);
     var j = await res.json();
     if (!j.image) throw new ApiError("empty", "لم تُرجع الخدمة صورة. جرّب وصفًا آخر.");
     return "data:" + (j.mime || "image/jpeg") + ";base64," + j.image;
   }
 
-  var api = { generateImage: generateImage, transcribe: transcribe, PROVIDERS: PROVIDERS, ApiError: ApiError, listModels: listModels, streamChat: streamChat, pickDefault: pickDefault };
+  /* ---------- حسابات الخدمة المدمجة ---------- */
+  var ACCOUNT_PATH = { signup: "/auth/signup", login: "/auth/login", me: "/auth/me", remove: "/auth/delete" };
+  async function account(cfg, action, body, token) {
+    var base = (cfg.baseUrl || "").replace(/\/+$/, "");
+    if (!base) throw new ApiError("bad", "الخدمة المدمجة غير مفعّلة في هذه النسخة.");
+    var opt = { method: action === "me" ? "GET" : "POST", headers: {} };
+    if (action !== "me") { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body || {}); }
+    if (token) opt.headers["Authorization"] = "Bearer " + token;
+    var res;
+    try { res = await fetch(base + ACCOUNT_PATH[action], opt); } catch (e) { throw wrapNetwork(e); }
+    var j = null; try { j = await res.json(); } catch (e) { /* ليس JSON */ }
+    if (!res.ok) {
+      var msg = (j && j.error && j.error.message) || (res.status >= 500 ? "خطأ مؤقت في الخادم. حاول بعد قليل." : "تعذّر إتمام الطلب.");
+      throw new ApiError(res.status === 401 && action === "me" ? "session" : res.status === 429 ? "rate" : res.status >= 500 ? "server" : "bad", msg, res.status);
+    }
+    return j || {};
+  }
+  // معلومات الخدمة (هل الحسابات مفعّلة؟). تعيد null إن تعذّر الوصول.
+  async function serviceInfo(cfg, timeoutMs) {
+    var base = (cfg.baseUrl || "").replace(/\/+$/, ""); if (!base) return null;
+    var ctl = typeof AbortController !== "undefined" ? new AbortController() : null, t = ctl && setTimeout(function () { ctl.abort(); }, timeoutMs || 7000);
+    try {
+      var res = await fetch(base + "/health", { signal: ctl ? ctl.signal : undefined });
+      if (!res.ok) return null;
+      var j = await res.json(); return j && j.ok ? j : null;
+    } catch (e) { return null; } finally { if (t) clearTimeout(t); }
+  }
+
+  var api = { account: account, serviceInfo: serviceInfo, generateImage: generateImage, transcribe: transcribe, PROVIDERS: PROVIDERS, ApiError: ApiError, listModels: listModels, streamChat: streamChat, pickDefault: pickDefault };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.NMAProviders = api;
 })(typeof window !== "undefined" ? window : globalThis);

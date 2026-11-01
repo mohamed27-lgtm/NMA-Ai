@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#4f46e5">
+<meta name="theme-color" content="#faf9f5">
 <title>NMA-Ai</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -12,10 +12,16 @@
 <aside class="sidebar" id="sidebar" aria-label="المحادثات">
   <div class="sb-head">
     <div class="brand"><span class="logo" aria-hidden="true"></span><b>NMA-Ai</b></div>
-    <button class="btn primary block" id="newChatSb">+ محادثة جديدة</button>
+    <button class="new-chat" id="newChatSb" type="button"><span aria-hidden="true">＋</span> محادثة جديدة</button>
+    <input class="search" id="chatSearch" type="search" placeholder="ابحث في المحادثات" aria-label="بحث في المحادثات" autocomplete="off">
   </div>
   <div class="chat-list" id="chatList"></div>
-  <div class="sb-foot"><button class="btn ghost block" id="openSettingsSb">الإعدادات</button></div>
+  <div class="sb-foot">
+    <button class="user-card" id="openSettingsSb" type="button" aria-label="الإعدادات والحساب">
+      <span class="avatar" id="sbAvatar" aria-hidden="true">✦</span>
+      <span class="ucol"><b id="sbName">NMA-Ai</b><small id="sbEmail">الإعدادات</small></span>
+    </button>
+  </div>
 </aside>
 <div class="scrim" id="scrim"></div>
 
@@ -23,9 +29,8 @@
   <header class="topbar">
     <button class="icon-btn menu-btn" id="menuBtn" aria-label="القائمة"></button>
     <h1 id="title">محادثة جديدة</h1>
-    <button class="icon-btn" id="newChat" aria-label="محادثة جديدة"></button>
     <button class="icon-btn" id="voiceBtn" aria-label="الرد بالصوت" aria-pressed="false"></button>
-    <button class="icon-btn" id="openSettings" aria-label="الإعدادات"></button>
+    <button class="icon-btn" id="newChat" aria-label="محادثة جديدة"></button>
   </header>
 
   <div class="messages" id="messages"><div class="thread" id="thread"></div></div>
@@ -37,12 +42,15 @@
         <button type="button" data-add="file">🖼️ صورة أو ملف من الهاتف</button>
         <button type="button" data-add="draw" id="addDraw">🎨 رسم صورة من وصف</button>
       </div>
-      <div class="tray" id="tray"></div>
       <div class="box">
-        <button class="attach" id="attach" type="button" aria-label="إضافة"></button>
+        <div class="tray" id="tray"></div>
         <textarea id="input" rows="1" placeholder="اكتب رسالتك..." aria-label="الرسالة"></textarea>
-        <button class="attach" id="mic" type="button" aria-label="إملاء صوتي" hidden></button>
-        <button class="send" id="send" aria-label="إرسال"></button>
+        <div class="tools">
+          <button class="tool" id="attach" type="button" aria-label="إضافة"></button>
+          <span class="grow"></span>
+          <button class="tool" id="mic" type="button" aria-label="إملاء صوتي" hidden></button>
+          <button class="send" id="send" type="button" aria-label="إرسال"></button>
+        </div>
       </div>
       <input type="file" id="cam" accept="image/*" capture="environment" hidden>
       <input type="file" id="file" multiple hidden accept="image/*,.txt,.md,.csv,.json,.js,.ts,.py,.html,.css,.xml,.yml,.yaml,.log,.java,.c,.cpp,.cs,.go,.rs,.php,.sql,.sh,.pdf,text/*">
@@ -55,47 +63,109 @@
   <div class="sheet-card">
     <div class="sheet-head"><h2>الإعدادات</h2><button class="icon-btn" id="closeSettings" aria-label="إغلاق"></button></div>
     <div class="sheet-body">
-      <div class="field">
-        <label for="provider">مزوّد النموذج</label>
-        <select id="provider"></select>
-        <small id="providerNote"></small>
-      </div>
-      <div class="field" id="baseRow">
-        <label for="baseUrl">عنوان الخادم</label>
-        <input id="baseUrl" dir="ltr" placeholder="http://192.168.1.5:11434/v1" autocomplete="off" autocapitalize="off" spellcheck="false">
-      </div>
-      <div class="field" id="keyRow">
-        <label for="apiKey">مفتاح API <a id="keyLink" target="_blank" rel="noopener">احصل على مفتاح مجاني ↗</a></label>
-        <div class="with-btn">
-          <input id="apiKey" type="password" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="الصق المفتاح هنا">
-          <button class="btn ghost" id="toggleKey" type="button">إظهار</button>
+
+      <section class="group" id="accountSec" hidden>
+        <h3>الحساب</h3>
+        <div class="acc">
+          <span class="avatar lg" id="accAvatar" aria-hidden="true">؟</span>
+          <div class="ucol"><b id="accName"></b><small id="accEmail" dir="ltr"></small></div>
         </div>
-        <small>يُحفظ على هاتفك فقط، ويُرسل إلى المزوّد الذي اخترته وحده.</small>
-      </div>
-      <div class="field" id="modelRow">
-        <label for="model">النموذج</label>
-        <div class="with-btn">
-          <input id="model" list="modelList" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="اضغط «اتصال» لجلب القائمة">
-          <button class="btn primary" id="connect" type="button">اتصال</button>
+        <div class="row-btns">
+          <button class="btn ghost" id="logout" type="button">تسجيل الخروج</button>
+          <button class="btn danger" id="deleteAcc" type="button">حذف الحساب</button>
         </div>
-        <datalist id="modelList"></datalist>
-        <small id="connectStatus"></small>
-      </div>
-      <div class="field">
-        <label for="system">تعليمات المساعد (الشخصية)</label>
-        <textarea id="system" rows="4"></textarea>
-      </div>
-      <div class="field">
-        <label for="temp">الإبداعية: <b id="tempVal"></b></label>
-        <input id="temp" type="range" min="0" max="1.5" step="0.1">
-      </div>
-      <div class="field">
-        <label for="theme">المظهر</label>
-        <select id="theme"><option value="auto">تلقائي</option><option value="light">فاتح</option><option value="dark">داكن</option></select>
-      </div>
-      <button class="btn danger block" id="wipe" type="button">حذف كل المحادثات</button>
+        <div class="del-box" id="delBox" hidden>
+          <p>سيُحذف حسابك نهائيًا، وتُمسح المحادثات من هذا الجهاز. أدخل كلمة المرور للتأكيد.</p>
+          <input id="delPass" type="password" dir="ltr" autocomplete="current-password" placeholder="كلمة المرور">
+          <div class="auth-err" id="delErr" role="alert" hidden></div>
+          <div class="row-btns"><button class="btn ghost" id="delCancel" type="button">إلغاء</button><button class="btn danger solid" id="delGo" type="button">حذف نهائيًا</button></div>
+        </div>
+      </section>
+
+      <section class="group">
+        <h3>المساعد</h3>
+        <div class="field">
+          <label for="system">تعليمات المساعد (الشخصية)</label>
+          <textarea id="system" rows="4"></textarea>
+        </div>
+        <div class="field">
+          <label for="temp">الإبداعية: <b id="tempVal"></b></label>
+          <input id="temp" type="range" min="0" max="1.5" step="0.1">
+        </div>
+      </section>
+
+      <section class="group">
+        <h3>المظهر</h3>
+        <div class="field">
+          <label for="theme">السمة</label>
+          <select id="theme"><option value="auto">تلقائي</option><option value="light">فاتح</option><option value="dark">داكن</option></select>
+        </div>
+      </section>
+
+      <details class="group adv" id="adv">
+        <summary>إعدادات متقدمة (مزوّد بمفتاحك الخاص)</summary>
+        <div class="field">
+          <label for="provider">مزوّد النموذج</label>
+          <select id="provider"></select>
+          <small id="providerNote"></small>
+        </div>
+        <div class="field" id="baseRow">
+          <label for="baseUrl">عنوان الخادم</label>
+          <input id="baseUrl" dir="ltr" placeholder="http://192.168.1.5:11434/v1" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </div>
+        <div class="field" id="keyRow">
+          <label for="apiKey">مفتاح API <a id="keyLink" target="_blank" rel="noopener">احصل على مفتاح مجاني ↗</a></label>
+          <div class="with-btn">
+            <input id="apiKey" type="password" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="الصق المفتاح هنا">
+            <button class="btn ghost" id="toggleKey" type="button">إظهار</button>
+          </div>
+          <small>يُحفظ على هاتفك فقط، ويُرسل إلى المزوّد الذي اخترته وحده.</small>
+        </div>
+        <div class="field" id="modelRow">
+          <label for="model">النموذج</label>
+          <div class="with-btn">
+            <input id="model" list="modelList" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="اضغط «اتصال» لجلب القائمة">
+            <button class="btn primary" id="connect" type="button">اتصال</button>
+          </div>
+          <datalist id="modelList"></datalist>
+          <small id="connectStatus"></small>
+        </div>
+      </details>
+
+      <button class="btn danger block" id="wipe" type="button">حذف كل المحادثات من هذا الجهاز</button>
     </div>
-    <div class="sheet-foot"><button class="btn primary block" id="saveSettings">حفظ</button></div>
+    <div class="sheet-foot"><button class="btn primary block" id="saveSettings" type="button">حفظ</button></div>
+  </div>
+</section>
+
+<!-- شاشة الدخول / إنشاء الحساب -->
+<section class="auth" id="auth" hidden aria-label="تسجيل الدخول">
+  <div class="auth-card">
+    <div class="auth-logo"><span class="logo" aria-hidden="true"></span></div>
+    <div class="auth-spin" id="authSpin" hidden aria-label="جارٍ التحميل"></div>
+    <div id="authBody">
+      <h1 id="authTitle">مرحبًا بعودتك</h1>
+      <p class="auth-sub" id="authSub">سجّل الدخول لمتابعة محادثاتك.</p>
+      <form id="authForm" novalidate>
+        <label class="f" id="nameRow" hidden><span>الاسم</span>
+          <input id="aName" autocomplete="name" maxlength="60" placeholder="كيف تحب أن أناديك؟">
+        </label>
+        <label class="f"><span>البريد الإلكتروني</span>
+          <input id="aEmail" type="email" dir="ltr" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false" placeholder="name@example.com">
+        </label>
+        <label class="f"><span>كلمة المرور</span>
+          <div class="pw">
+            <input id="aPass" type="password" dir="ltr" autocomplete="current-password" placeholder="••••••••">
+            <button type="button" id="aToggle" class="link">إظهار</button>
+          </div>
+          <small id="aHint" hidden>8 أحرف على الأقل.</small>
+        </label>
+        <div class="auth-err" id="aErr" role="alert" hidden></div>
+        <button class="btn primary block lg" id="aSubmit" type="submit">تسجيل الدخول</button>
+      </form>
+      <p class="auth-switch"><span id="aSwitchText">ليس لديك حساب؟</span> <button type="button" id="aSwitch" class="link">إنشاء حساب</button></p>
+      <p class="auth-legal">قد يخطئ الذكاء الاصطناعي، فتحقق من المعلومات المهمة. محادثاتك تُحفظ على جهازك فقط.</p>
+    </div>
   </div>
 </section>
 

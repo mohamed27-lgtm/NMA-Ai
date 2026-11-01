@@ -126,7 +126,7 @@ def main():
                     fh.write(base64.b64decode(img))
             return json.loads(r[len("RESULTS:"):])
 
-        for scn in ("onboarding", "builtin", "chat", "error", "regen", "settings", "sidebar", "attach"):
+        for scn in ("onboarding", "builtin", "chat", "error", "regen", "settings", "sidebar", "attach", "auth"):
             res = run(scn, shot=f"{scn}.png")
             bad = [k for k, v in res.items() if v is False or k == "exception"]
             print(("✘" if bad else "✔"), scn, json.dumps(res, ensure_ascii=False))

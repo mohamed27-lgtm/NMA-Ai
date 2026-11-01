@@ -43,6 +43,20 @@ jobs:
             exit 0
           fi
           cd worker
+          # قاعدة بيانات الحسابات (D1): تُنشأ مرة واحدة وتُربط تلقائيًا. إن فشل ذلك لا يتوقف البناء: تُعطَّل الحسابات فقط.
+          DBID=$(npx --yes wrangler@4 d1 list --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);const x=a.find(d=>d.name==="nma-ai-db");console.log(x?(x.uuid||x.id||""):"")}catch(e){console.log("")}})' || true)
+          if [ -z "$DBID" ]; then
+            npx --yes wrangler@4 d1 create nma-ai-db 2>&1 | tee /tmp/d1.log || true
+            DBID=$(grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' /tmp/d1.log | head -1 || true)
+          fi
+          if grep -q 'd1_databases' wrangler.toml; then
+            echo "D1 binding already present"
+          elif [ -n "$DBID" ]; then
+            printf '\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "nma-ai-db"\ndatabase_id = "%s"\n' "$DBID" >> wrangler.toml
+            echo "D1 ready: accounts enabled"
+          else
+            echo "::warning::تعذّر إنشاء قاعدة D1 (غالبًا الرمز بلا صلاحية D1 Edit). سيعمل التطبيق بلا تسجيل دخول حتى تضيف الصلاحية للرمز."
+          fi
           OUT=$(npx --yes wrangler@4 deploy 2>&1 | tee /dev/stderr)
           URL=$(printf '%s' "$OUT" | grep -o 'https://[A-Za-z0-9.-]*\.workers\.dev' | head -1)
           if [ -z "$URL" ]; then echo "::error::تعذّر استخراج عنوان الـ Worker من ناتج wrangler"; exit 1; fi
