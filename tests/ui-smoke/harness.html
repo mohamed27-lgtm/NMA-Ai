@@ -12,7 +12,10 @@ const ready = { provider: "custom", theme: THEME, temp: 0.7, system: "x",
   p: { custom: { key: "", model: "mock-model", baseUrl: location.origin + "/api/v1", models: ["mock-model", "mock-big"] } } };
 
 localStorage.clear();
-if (S !== "onboarding") localStorage.setItem("nma.settings", JSON.stringify(ready));
+if (S === "builtin") {            // الخدمة المدمجة: لا إعدادات ولا مفاتيح، فقط عنوان الخادم الوسيط
+  localStorage.setItem("nma.workerUrl", location.origin + "/api");
+  localStorage.setItem("nma.settings", JSON.stringify({ theme: THEME }));
+} else if (S !== "onboarding") localStorage.setItem("nma.settings", JSON.stringify(ready));
 else localStorage.setItem("nma.settings", JSON.stringify({ theme: THEME }));
 
 const f = document.getElementById("f");
@@ -60,6 +63,18 @@ f.onload = async () => {
       await until(() => $("send").classList.contains("stop"), 1500);
       await until(() => !$("send").classList.contains("stop"), 8000);
       results.regenKeepsCount = d.querySelectorAll(".msg").length === before;
+    }
+    if (S === "builtin") {
+      results.noSetupCard = !d.querySelector(".setup");
+      results.suggestionsShown = d.querySelectorAll(".chip").length === 4;
+      await ask("اشرح لي الذكاء الاصطناعي");
+      results.replied = /رد تجريبي/.test(d.querySelector(".msg.bot .bubble").textContent);
+      results.noError = !d.querySelector(".errbox");
+      $("openSettings").click(); await sleep(300);
+      results.providerIsNma = $("provider").value === "nma";
+      results.keyHidden = $("keyRow").style.display === "none" && $("modelRow").style.display === "none";
+      const opts = Array.from($("provider").options).map(o => o.value);
+      results.advancedKept = opts.indexOf("gemini") >= 0 && opts.indexOf("groq") >= 0;
     }
     if (S === "onboarding") {
       results.setupCard = !!d.querySelector(".setup");

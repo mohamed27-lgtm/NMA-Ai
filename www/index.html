@@ -51,7 +51,7 @@
         <label for="baseUrl">عنوان الخادم</label>
         <input id="baseUrl" dir="ltr" placeholder="http://192.168.1.5:11434/v1" autocomplete="off" autocapitalize="off" spellcheck="false">
       </div>
-      <div class="field">
+      <div class="field" id="keyRow">
         <label for="apiKey">مفتاح API <a id="keyLink" target="_blank" rel="noopener">احصل على مفتاح مجاني ↗</a></label>
         <div class="with-btn">
           <input id="apiKey" type="password" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="الصق المفتاح هنا">
@@ -59,7 +59,7 @@
         </div>
         <small>يُحفظ على هاتفك فقط، ويُرسل إلى المزوّد الذي اخترته وحده.</small>
       </div>
-      <div class="field">
+      <div class="field" id="modelRow">
         <label for="model">النموذج</label>
         <div class="with-btn">
           <input id="model" list="modelList" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="اضغط «اتصال» لجلب القائمة">
@@ -86,6 +86,7 @@
   </div>
 </section>
 
+<script src="config.js"></script>
 <script src="providers.js"></script>
 <script src="app.js"></script>
 </body>

@@ -4,6 +4,11 @@
   "use strict";
 
   var PROVIDERS = {
+    nma: {
+      id: "nma", name: "NMA-Ai (مدمج، بدون مفتاح)", kind: "openai", builtin: true,
+      base: "", keyUrl: "",
+      note: "الخدمة الافتراضية: تعمل مباشرة دون أي مفتاح أو إعداد."
+    },
     gemini: {
       id: "gemini", name: "Google Gemini", kind: "gemini",
       base: "https://generativelanguage.googleapis.com/v1beta",
@@ -37,13 +42,13 @@
   function baseOf(cfg) {
     var p = PROVIDERS[cfg.provider];
     if (!p) throw new ApiError("bad", "مزوّد غير معروف.");
-    var b = (cfg.provider === "custom" ? (cfg.baseUrl || "") : p.base).trim().replace(/\/+$/, "");
-    if (!b) throw new ApiError("bad", "أدخل عنوان الخادم في الإعدادات.");
+    var b = (cfg.provider === "custom" ? (cfg.baseUrl || "") : cfg.provider === "nma" ? (cfg.baseUrl ? cfg.baseUrl.replace(/\/+$/, "") + "/v1" : "") : p.base).trim().replace(/\/+$/, "");
+    if (!b) throw new ApiError("bad", cfg.provider === "nma" ? "الخدمة المدمجة غير مفعّلة في هذه النسخة. اختر مزوّدًا ومفتاحًا من الإعدادات." : "أدخل عنوان الخادم في الإعدادات.");
     return b;
   }
 
   function needKey(cfg) {
-    if (cfg.provider === "custom") return; // Ollama وغيره لا يحتاج مفتاحًا
+    if (cfg.provider === "custom" || cfg.provider === "nma") return; // لا يحتاجان مفتاحًا من المستخدم
     if (!cfg.apiKey || !cfg.apiKey.trim()) throw new ApiError("auth", "أضف مفتاح API من الإعدادات أولًا.");
   }
 
@@ -81,6 +86,7 @@
   var HIDE = /embed|tts|whisper|orpheus|guard|safeguard|image|imagen|veo|lyria|live|transcri|audio|moderation|aqa/i;
 
   async function listModels(cfg, signal) {
+    if (cfg.provider === "nma") return [{ id: "nma-auto", label: "تلقائي" }];
     needKey(cfg);
     var base = baseOf(cfg), p = PROVIDERS[cfg.provider], out = [];
     try {
@@ -158,6 +164,7 @@
   /* ---------- المحادثة ---------- */
   async function streamChat(cfg, req) {
     needKey(cfg);
+    if (cfg.provider === "nma" && !cfg.model) cfg = Object.assign({}, cfg, { model: "nma-auto" });
     if (!cfg.model) throw new ApiError("model", "اختر نموذجًا من الإعدادات أولًا.");
     var base = baseOf(cfg), p = PROVIDERS[cfg.provider];
     var temp = typeof req.temperature === "number" ? req.temperature : 0.7;

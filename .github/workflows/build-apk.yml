@@ -12,6 +12,12 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -24,8 +30,31 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Run tests (provider layer)
-        run: node tests/providers.test.js
+      - name: Run tests
+        run: |
+          node tests/providers.test.js
+          node tests/worker.test.js
+
+      - name: Deploy proxy to Cloudflare and wire the app to it
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::notice::لم يُضبط CLOUDFLARE_API_TOKEN: سيُبنى التطبيق بوضع المفتاح اليدوي (بدون خدمة مدمجة)."
+            exit 0
+          fi
+          cd worker
+          OUT=$(npx --yes wrangler@4 deploy 2>&1 | tee /dev/stderr)
+          URL=$(printf '%s' "$OUT" | grep -o 'https://[A-Za-z0-9.-]*\.workers\.dev' | head -1)
+          if [ -z "$URL" ]; then echo "::error::تعذّر استخراج عنوان الـ Worker من ناتج wrangler"; exit 1; fi
+          for k in GROQ_API_KEY GEMINI_API_KEY OPENROUTER_API_KEY; do
+            v="${!k:-}"
+            if [ -n "$v" ]; then printf '%s' "$v" | npx --yes wrangler@4 secret put "$k" >/dev/null; echo "secret $k set"; fi
+          done
+          cd ..
+          printf 'window.NMA_CONFIG = { workerUrl: "%s" };\n' "$URL" > www/config.js
+          echo "Proxy URL: $URL"
+          # تحقق سريع أن الخدمة تعمل
+          curl -fsS "$URL/health"; echo
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund

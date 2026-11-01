@@ -20,14 +20,26 @@
     set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   };
   var DEFAULT_SYSTEM = "أنت NMA-Ai، مساعد ذكي ودود ومحترف. أجب بلغة المستخدم، بدقة ووضوح، ونسّق الإجابة بشكل مرتب عند الحاجة (قوائم، أكواد، جداول). إن لم تكن متأكدًا من معلومة فقل ذلك بصراحة.";
-  var settings = Object.assign({ provider: "gemini", p: {}, system: DEFAULT_SYSTEM, temp: 0.7, theme: "auto" }, store.get("nma.settings", {}));
+  // عنوان الخادم الوسيط: يُحقن عند البناء في config.js (ويمكن تجاوزه محليًا بـ localStorage للتجارب)
+  function workerUrl() {
+    var v = ""; try { v = localStorage.getItem("nma.workerUrl") || ""; } catch (e) {}
+    return (v || (window.NMA_CONFIG && window.NMA_CONFIG.workerUrl) || "").trim().replace(/\/+$/, "");
+  }
+  var settings = Object.assign({ provider: workerUrl() ? "nma" : "gemini", p: {}, system: DEFAULT_SYSTEM, temp: 0.7, theme: "auto" }, store.get("nma.settings", {}));
   var chats = store.get("nma.chats", []);
   var currentId = store.get("nma.current", null);
   var busy = false, controller = null;
 
   function pcfg(id) { return settings.p[id] || (settings.p[id] = { key: "", model: "", baseUrl: "" }); }
-  function cfg() { var c = pcfg(settings.provider); return { provider: settings.provider, apiKey: c.key, model: c.model, baseUrl: c.baseUrl }; }
-  function isReady() { var c = cfg(); return (settings.provider === "custom" ? !!c.baseUrl : !!c.apiKey) && !!c.model; }
+  function cfg() {
+    if (settings.provider === "nma") return { provider: "nma", apiKey: "", model: "nma-auto", baseUrl: workerUrl() };
+    var c = pcfg(settings.provider); return { provider: settings.provider, apiKey: c.key, model: c.model, baseUrl: c.baseUrl };
+  }
+  function isReady() {
+    var c = cfg();
+    if (settings.provider === "nma") return !!c.baseUrl;
+    return (settings.provider === "custom" ? !!c.baseUrl : !!c.apiKey) && !!c.model;
+  }
   function saveSettings() { store.set("nma.settings", settings); }
   function saveChats() { store.set("nma.chats", chats); store.set("nma.current", currentId); }
   function cur() { for (var i = 0; i < chats.length; i++) if (chats[i].id === currentId) return chats[i]; return null; }
@@ -178,7 +190,9 @@
   }
 
   function updateHint() {
-    $("hint").textContent = isReady() ? ((P.PROVIDERS[settings.provider].name.split(" (")[0]) + " • " + cfg().model) : "لم يتم ربط نموذج بعد";
+    $("hint").textContent = !isReady() ? "لم يتم ربط نموذج بعد"
+      : settings.provider === "nma" ? "NMA-Ai • قد يخطئ الذكاء الاصطناعي، تحقق من المعلومات المهمة"
+      : (P.PROVIDERS[settings.provider].name.split(" (")[0]) + " • " + cfg().model;
   }
 
   function scrollDown(force) {
@@ -271,13 +285,14 @@
 
   /* ---------- الإعدادات ---------- */
   var sel = $("provider");
-  Object.keys(P.PROVIDERS).forEach(function (id) { var o = document.createElement("option"); o.value = id; o.textContent = P.PROVIDERS[id].name; sel.appendChild(o); });
+  Object.keys(P.PROVIDERS).forEach(function (id) { if (id === "nma" && !workerUrl()) return; var o = document.createElement("option"); o.value = id; o.textContent = P.PROVIDERS[id].name; sel.appendChild(o); });
 
   function fillSettings() {
     var id = sel.value = settings.provider, p = P.PROVIDERS[id], c = pcfg(id);
     $("providerNote").textContent = p.note;
     $("keyLink").style.display = p.keyUrl ? "" : "none"; if (p.keyUrl) $("keyLink").href = p.keyUrl;
     $("baseRow").style.display = id === "custom" ? "block" : "none";
+    $("keyRow").style.display = $("modelRow").style.display = id === "nma" ? "none" : "";
     $("baseUrl").value = c.baseUrl || ""; $("apiKey").value = c.key || ""; $("model").value = c.model || "";
     $("modelList").innerHTML = (c.models || []).map(function (m) { return '<option value="' + esc(m) + '">'; }).join("");
     setStatus("", "");
@@ -285,6 +300,7 @@
   }
   function setStatus(msg, cls) { var s = $("connectStatus"); s.textContent = msg; s.className = cls || ""; }
   function readForm() {
+    if (sel.value === "nma") return;
     var c = pcfg(sel.value);
     c.key = $("apiKey").value.trim(); c.model = $("model").value.trim(); c.baseUrl = $("baseUrl").value.trim();
   }
