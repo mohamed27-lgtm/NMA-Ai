@@ -75,12 +75,17 @@
           <div class="with-btn"><input id="nameEdit" maxlength="60" autocomplete="name"><button class="btn ghost" id="nameSave" type="button">حفظ</button></div>
           <small id="nameStatus"></small>
         </div>
+        <div class="row static" id="syncRow">
+          <div class="rt"><span>مزامنة المحادثات</span><small id="syncStatus">—</small></div>
+          <button class="btn ghost" id="syncNow" type="button">مزامنة الآن</button>
+        </div>
         <div class="list">
+          <button class="row" id="changePw" type="button"><span>تغيير كلمة المرور</span><small id="pwStatus"></small></button>
           <button class="row" id="logout" type="button"><span>تسجيل الخروج</span></button>
           <button class="row danger" id="deleteAcc" type="button"><span>حذف الحساب</span></button>
         </div>
         <div class="del-box" id="delBox" hidden>
-          <p id="delText">سيُحذف حسابك نهائيًا، وتُمسح المحادثات من هذا الجهاز. أدخل كلمة المرور للتأكيد.</p>
+          <p id="delText">سيُحذف حسابك ومحادثاتك المحفوظة نهائيًا. أدخل كلمة المرور للتأكيد.</p>
           <input id="delPass" type="password" dir="ltr" autocomplete="current-password" placeholder="كلمة المرور">
           <div class="auth-err" id="delErr" role="alert" hidden></div>
           <div class="row-btns"><button class="btn ghost" id="delCancel" type="button">إلغاء</button><button class="btn danger solid" id="delGo" type="button">حذف نهائيًا</button></div>
@@ -123,13 +128,13 @@
 
       <section class="group">
         <h3>البيانات</h3>
-        <button class="row danger" id="wipe" type="button"><span>حذف كل المحادثات من هذا الجهاز</span></button>
+        <button class="row danger" id="wipe" type="button"><span id="wipeLabel">حذف كل المحادثات</span></button>
       </section>
 
       <section class="group">
         <h3>حول</h3>
         <div class="row static"><span>الإصدار</span><span class="val">1.0</span></div>
-        <p class="note">NMA-Ai مساعد ذكي بالعربية. قد يخطئ، فتحقق من المعلومات المهمة. محادثاتك تُحفظ على جهازك فقط.</p>
+        <p class="note">NMA-Ai مساعد ذكي بالعربية. قد يخطئ، فتحقق من المعلومات المهمة. محادثاتك محفوظة على جهازك، وتتزامن بين أجهزتك عند تسجيل الدخول.</p>
       </section>
     </div>
   </div>
@@ -143,6 +148,7 @@
     <div id="authBody">
       <h1 id="authTitle">مرحبًا بعودتك</h1>
       <p class="auth-sub" id="authSub">سجّل الدخول لمتابعة محادثاتك.</p>
+      <div id="authMain">
       <div id="googleBox" hidden>
         <button class="btn google block lg" id="googleBtn" type="button">
           <svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.2.8-4.7l-7.9-6.1C.9 16.4 0 20.1 0 24s.9 7.6 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 12-2.1 16-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.4 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>
@@ -164,17 +170,30 @@
           </div>
           <small id="aHint" hidden>8 أحرف على الأقل.</small>
         </label>
+        <button type="button" id="aForgot" class="link forgot">نسيت كلمة المرور؟</button>
         <div class="auth-err" id="aErr" role="alert" hidden></div>
+        <div class="auth-ok" id="aOk" role="status" hidden></div>
         <button class="btn primary block lg" id="aSubmit" type="submit">تسجيل الدخول</button>
       </form>
       <p class="auth-switch"><span id="aSwitchText">ليس لديك حساب؟</span> <button type="button" id="aSwitch" class="link">إنشاء حساب</button></p>
-      <p class="auth-legal">قد يخطئ الذكاء الاصطناعي، فتحقق من المعلومات المهمة. محادثاتك تُحفظ على جهازك فقط.</p>
+      </div>
+      <div id="verifyPane" hidden>
+        <div class="verify-mail" aria-hidden="true">✉️</div>
+        <p class="verify-email" id="vEmail" dir="ltr"></p>
+        <div class="auth-err" id="vErr" role="alert" hidden></div>
+        <div class="auth-ok" id="vOk" role="status" hidden></div>
+        <button class="btn primary block lg" id="vCheck" type="button">لقد فعّلت بريدي</button>
+        <button class="btn ghost block" id="vResend" type="button">إعادة إرسال رابط التفعيل</button>
+        <p class="auth-switch"><button type="button" id="vOut" class="link">استخدام بريد آخر / تسجيل الخروج</button></p>
+      </div>
+      <p class="auth-legal">قد يخطئ الذكاء الاصطناعي، فتحقق من المعلومات المهمة.</p>
     </div>
   </div>
 </section>
 
 <script src="config.js"></script>
 <script src="providers.js"></script>
+<script src="firebase.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

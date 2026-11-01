@@ -51,23 +51,26 @@
 - **الخادم الوسيط مفتوح لمن يعرف عنوانه:** أي شخص يستخرج العنوان من التطبيق يستطيع استخدامه. الحماية الحالية: حد 20 طلبًا في الدقيقة لكل عنوان، وسقف لطول المحادثة والرد. الحماية الأقوى (تسجيل دخول أو التحقق من أصالة التطبيق) تُضاف عند الحاجة.
 - النسخة Debug موقّعة بمفتاح تجريبي: مناسبة للتجربة، وغير مخصصة للنشر على Google Play.
 
-## الحسابات وتسجيل الدخول
+## الحسابات والمزامنة (Firebase)
 
-عند إعطاء رمز Cloudflare صلاحية **Account ← D1 ← Edit** يُنشأ تلقائيًا قاعدة `nma-ai-db` وتُفعَّل الحسابات: تسجيل بالبريد وكلمة المرور (مشفّرة PBKDF2)، وجلسات موقّعة 30 يومًا، وتقييد لمحاولات الدخول. بدون هذه الصلاحية يعمل التطبيق بلا تسجيل دخول.
+الحسابات عبر **Firebase Authentication** والمحادثات تتزامن بين الأجهزة عبر **Firestore**. لا شيء من هذا يظهر للمستخدم كإعدادات تقنية؛ تُضبط مرة واحدة هنا:
 
-**الدخول بـ Google (اختياري):**
-1. من https://console.cloud.google.com أنشئ مشروعًا ← **APIs & Services** ← **OAuth consent screen** (External) واملأ الاسم والبريد، ثم **Publish app** (لا يحتاج مراجعة لأن الصلاحيات أساسية).
-2. **Credentials** ← **Create credentials** ← **OAuth client ID** ← النوع **Web application**.
-3. في **Authorized redirect URIs** ضع: `https://<عنوان-الـWorker>/auth/google/callback`
-4. انسخ **Client ID** و**Client secret** كسرّين في GitHub باسم `GOOGLE_CLIENT_ID` و`GOOGLE_CLIENT_SECRET`، ثم شغّل **Build APK**.
+1. في https://console.firebase.google.com افتح مشروعك ← **Authentication** ← **Sign-in method** ← فعّل **Email/Password** و**Google**.
+2. **Firestore Database** ← أنشئ قاعدة بيانات (Production mode) ← تبويب **Rules** ← الصق محتوى `firestore.rules` ← **Publish**.
+3. **Project settings** ← **General**: انسخ **Project ID** و**Web API Key**، وأضفهما كسرّين في GitHub باسم `FIREBASE_PROJECT_ID` و`FIREBASE_API_KEY`.
+4. (للدخول بـ Google) في **Authentication** ← **Sign-in method** ← **Google** ← **Web SDK configuration** انسخ **Web client ID** و**Web client secret** كسرّين `GOOGLE_CLIENT_ID` و`GOOGLE_CLIENT_SECRET`. ثم في https://console.cloud.google.com/apis/credentials افتح عميل OAuth نفسه (Web client) وأضف في **Authorized redirect URIs**: `https://<عنوان-الـWorker>/auth/google/callback`.
+5. شغّل **Build APK**.
 
-الدخول يتم في متصفح النظام (Google تمنعه داخل WebView) ثم يعود إلى التطبيق عبر الرابط العميق `nmaai://auth` برمز لمرة واحدة محمي بـ PKCE.
+السلوك: إنشاء حساب بالبريد ← رسالة تفعيل ← لا تعمل الخدمة قبل التفعيل. استعادة كلمة المرور من شاشة الدخول. الخادم الوسيط يتحقق من رمز Firebase (توقيع RS256 ومشروعك وصلاحيته) ويحسب حد الاستخدام لكل مستخدم. إن لم تُضبط أسرار Firebase يعمل التطبيق بلا حسابات (وبلا مزامنة).
+
+الدخول بـ Google يتم في متصفح النظام (Google تمنعه داخل WebView) ثم يعود إلى التطبيق عبر الرابط العميق `nmaai://auth` برمز مشفّر لمرة واحدة محمي بـ PKCE، دون تخزين شيء في الخادم.
 
 ## الهيكل
 
 ```
-www/       التطبيق: الواجهة (app.js) + الاتصال بالنماذج (providers.js)
-worker/    الخادم الوسيط والحسابات (Cloudflare Worker + D1)
+www/       التطبيق: الواجهة (app.js) + النماذج (providers.js) + Firebase (firebase.js)
+firestore.rules   قواعد أمان Firestore (الصقها في لوحة Firebase)
+worker/    الخادم الوسيط والتحقق من Firebase (Cloudflare Worker)
 scripts/   ترقيع Android manifest في CI
 tests/     اختبارات: الاتصال، الخادم الوسيط، والواجهة بمتصفح Chrome
 ml/        تجربة منفصلة: مصنّف مشاعر عربي بـ Python (ليس جزءًا من التطبيق)

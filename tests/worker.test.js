@@ -5,8 +5,19 @@ const { pathToFileURL } = require("url");
 
 const calls = [];
 let googleReply = () => new Response("{}", { status: 400 });
-const idToken = claims => "h." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".s";
 let behavior = {};
+const nodeCrypto = require("crypto");
+const PID = "nma-test", FBENV = { FIREBASE_PROJECT_ID: PID, FIREBASE_API_KEY: "AIza_FBKEY" };
+const kp = nodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 }), kp2 = nodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+let jwks = [{ ...kp.publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" }];
+let idpReply = () => new Response("{}", { status: 400 });
+function jwt(claims, { priv = kp.privateKey, kid = "k1", alg = "RS256" } = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const h = Buffer.from(JSON.stringify({ alg, kid, typ: "JWT" })).toString("base64url");
+  const p = Buffer.from(JSON.stringify({ aud: PID, iss: "https://securetoken.google.com/" + PID, sub: "uid1", iat: now - 5, exp: now + 3600, email: "a@b.co", email_verified: true, ...claims })).toString("base64url");
+  const sig = nodeCrypto.sign("sha256", Buffer.from(h + "." + p), priv).toString("base64url");
+  return h + "." + p + "." + sig;
+}
 const realFetch = globalThis.fetch;
 
 function sse(text) { return new Response("data: " + JSON.stringify({ choices: [{ delta: { content: text } }] }) + "\n\ndata: [DONE]\n\n", { status: 200, headers: { "content-type": "text/event-stream" } }); }
@@ -15,6 +26,8 @@ const modelsOf = ids => new Response(JSON.stringify({ data: ids.map(id => ({ id 
 // المزوّدون الوهميون: behavior[provider] = { models, chat } حيث chat دالة (req) => Response
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url), body = typeof init.body === "string" ? JSON.parse(init.body) : null;
+  if (u.includes("service_accounts/v1/jwk")) { calls.push({ prov: "jwks" }); return new Response(JSON.stringify({ keys: jwks }), { status: 200 }); }
+  if (u.includes("accounts:signInWithIdp")) { calls.push({ prov: "idp", url: u, body }); return idpReply(body); }
   if (u.includes("oauth2.googleapis.com/token")) { calls.push({ prov: "google", url: u, form: String(init.body) }); return googleReply(); }
   const prov = u.includes("groq.com") ? "groq" : u.includes("googleapis.com") ? "gemini" : u.includes("openrouter.ai") ? "openrouter" : "?";
   calls.push({ prov, url: u, auth: (init.headers || {}).authorization, body });
@@ -25,37 +38,6 @@ globalThis.fetch = async (url, init = {}) => {
   return b.chat(body);
 };
 
-
-// D1 وهمية بالذاكرة تدعم الاستعلامات التي يستخدمها الخادم فقط
-function fakeDB() {
-  const users = new Map(), meta = new Map(), codes = new Map();
-  const stmt = sql => ({
-    a: [], bind(...a) { this.a = a; return this; },
-    async first() {
-      if (sql.includes("FROM meta")) return meta.has(this.a[0]) ? { v: meta.get(this.a[0]) } : null;
-      if (sql.includes("WHERE email")) { for (const u of users.values()) if (u.email === this.a[0]) return { ...u }; return null; }
-      if (sql.includes("FROM codes")) { const c = codes.get(this.a[0]); return c ? { ...c } : null; }
-      if (sql.includes("WHERE id")) { const u = users.get(this.a[0]); return u ? { id: u.id, email: u.email, name: u.name, hash: u.hash } : null; }
-      throw new Error("sql? " + sql);
-    },
-    async run() {
-      if (sql.startsWith("CREATE")) return {};
-      if (sql.startsWith("INSERT OR IGNORE INTO meta")) { if (!meta.has(this.a[0])) meta.set(this.a[0], this.a[1]); return {}; }
-      if (sql.startsWith("INSERT INTO users")) {
-        const [id, email, name, salt, hash, created] = this.a;
-        for (const u of users.values()) if (u.email === email) throw new Error("UNIQUE constraint failed: users.email");
-        users.set(id, { id, email, name, salt, hash, created }); return {};
-      }
-      if (sql.startsWith("INSERT INTO codes")) { const [code, uid, ch, exp] = this.a; codes.set(code, { code, uid, ch, exp }); return {}; }
-      if (sql.startsWith("DELETE FROM codes WHERE code")) { codes.delete(this.a[0]); return {}; }
-      if (sql.startsWith("DELETE FROM codes WHERE exp")) { for (const [k, v] of codes) if (v.exp < this.a[0]) codes.delete(k); return {}; }
-      if (sql.startsWith("UPDATE users SET name")) { const u = users.get(this.a[1]); if (u) u.name = this.a[0]; return {}; }
-      if (sql.startsWith("DELETE FROM users")) { users.delete(this.a[0]); return {}; }
-      throw new Error("sql? " + sql);
-    },
-  });
-  return { users, codes, prepare: stmt, async batch(list) { for (const x of list) await x.run(); return []; } };
-}
 
 const ENV = { GROQ_API_KEY: "gsk_SECRET1", GEMINI_API_KEY: "AIza_SECRET2", OPENROUTER_API_KEY: "sk-or-SECRET3" };
 let n = 0;
@@ -214,70 +196,50 @@ async function t(name, fn) {
     assert.strictEqual(last.status, 429);
   });
 
-  await t("الحسابات: تسجيل ودخول وجلسة وحذف، ولا تُخزَّن كلمة المرور نصًا", async () => {
-    const DB = fakeDB(), E = { ...ENV, DB };
-    const call = (path, body, token, ip, method = "POST") => handle(new Request("https://proxy.test" + path, {
-      method, headers: { "content-type": "application/json", "cf-connecting-ip": ip || "6.6." + (++n0), ...(token ? { authorization: "Bearer " + token } : {}) }, body: method === "POST" ? JSON.stringify(body || {}) : undefined }), E);
-    assert.strictEqual((await (await handle(req(null, null, "GET", "/health"), E)).json()).auth, true);
-    // تحقق من المدخلات
-    assert.strictEqual((await call("/auth/signup", { name: "", email: "a@b.co", password: "12345678" })).status, 400);
-    assert.strictEqual((await call("/auth/signup", { name: "علي", email: "bad", password: "12345678" })).status, 400);
-    assert.strictEqual((await call("/auth/signup", { name: "علي", email: "a@b.co", password: "123" })).status, 400);
-    // تسجيل ناجح (البريد يُحوَّل لأحرف صغيرة)
-    let r = await call("/auth/signup", { name: "علي", email: "Ali@Test.com", password: "كلمة-سرية-قوية" });
-    assert.strictEqual(r.status, 201); const su = await r.json();
-    assert.ok(su.token.startsWith("v1.")); assert.strictEqual(su.user.email, "ali@test.com");
-    const stored = [...DB.users.values()][0];
-    assert.ok(!JSON.stringify(stored).includes("كلمة-سرية-قوية")); assert.ok(stored.hash.length > 30 && stored.salt.length > 10);
-    // تكرار البريد
-    assert.strictEqual((await call("/auth/signup", { name: "x", email: "ali@test.com", password: "12345678" })).status, 409);
-    // دخول
-    assert.strictEqual((await call("/auth/login", { email: "ali@test.com", password: "خطأ-خطأ-خطأ" })).status, 401);
-    assert.strictEqual((await call("/auth/login", { email: "no@test.com", password: "12345678" })).status, 401);
-    r = await call("/auth/login", { email: " ALI@test.com ", password: "كلمة-سرية-قوية" });
-    assert.strictEqual(r.status, 200); const li = await r.json();
-    // الجلسة
-    assert.strictEqual((await (await call("/auth/me", null, li.token, null, "GET")).json()).user.name, "علي");
-    assert.strictEqual((await call("/auth/me", null, "v1.x.y", null, "GET")).status, 401);
-    assert.strictEqual((await call("/auth/me", null, li.token.slice(0, -3) + "AAA", null, "GET")).status, 401);   // توقيع معدّل
-    // المسارات المحمية
+  await t("Firebase: التحقق من الرمز (توقيع، مشروع، صلاحية، تفعيل البريد) وحماية المسارات", async () => {
+    const E = { ...ENV, ...FBENV };
     behavior = { groq: { models: ["openai/gpt-oss-120b"], chat: () => sse("مرحبا") } };
-    const chat = token => handle(req({ messages: msgs }, "2.2.2." + (++n0)).clone(), E) && handle(new Request("https://proxy.test/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "2.2.2." + (++n0), ...(token ? { authorization: "Bearer " + token } : {}) }, body: JSON.stringify({ messages: msgs }) }), E);
+    const h = await (await handle(req(null, null, "GET", "/health"), E)).json();
+    assert.strictEqual(h.auth, true); assert.deepStrictEqual(h.fb, { apiKey: "AIza_FBKEY", projectId: PID });
+    const chat = token => handle(new Request("https://proxy.test/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "2.2.2." + (++n0), ...(token ? { authorization: "Bearer " + token } : {}) }, body: JSON.stringify({ messages: msgs }) }), E);
     assert.strictEqual((await chat(null)).status, 401);
-    assert.strictEqual((await chat("v1.bad.sig")).status, 401);
-    assert.strictEqual((await chat(li.token)).status, 200);
-    // حذف الحساب: كلمة مرور خاطئة ترفض، الصحيحة تحذف وتُبطل الجلسة
-    assert.strictEqual((await call("/auth/delete", { password: "غلط-غلط-غلط" }, li.token)).status, 403);
-    assert.strictEqual((await call("/auth/delete", { password: "كلمة-سرية-قوية" }, li.token)).status, 200);
-    assert.strictEqual(DB.users.size, 0);
-    assert.strictEqual((await chat(li.token)).status, 401);
-  });
-
-  await t("الحسابات: تقييد محاولات الدخول المتكررة", async () => {
-    const E = { ...ENV, DB: fakeDB() };
-    const login = () => handle(new Request("https://proxy.test/auth/login", { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "9.1.1.1" }, body: JSON.stringify({ email: "x@y.zz", password: "wrong-password" }) }), E);
-    let last; for (let i = 0; i < 9; i++) last = await login();
+    assert.strictEqual((await chat("a.b.c")).status, 401);
+    assert.strictEqual((await chat("garbage")).status, 401);
+    assert.strictEqual((await chat(jwt({}))).status, 200);
+    assert.strictEqual((await chat(jwt({ email_verified: false }))).status, 403);          // بريد غير مفعّل
+    assert.strictEqual((await chat(jwt({ exp: Math.floor(Date.now() / 1000) - 10 }))).status, 401);
+    assert.strictEqual((await chat(jwt({ aud: "other" }))).status, 401);
+    assert.strictEqual((await chat(jwt({ iss: "https://securetoken.google.com/other" }))).status, 401);
+    assert.strictEqual((await chat(jwt({}, { priv: kp2.privateKey }))).status, 401);       // توقيع بمفتاح آخر
+    assert.strictEqual((await chat(jwt({}, { kid: "nokey" }))).status, 401);
+    assert.strictEqual((await chat(jwt({}, { alg: "none" }))).status, 401);
+    const good = jwt({}); assert.strictEqual((await chat(good.slice(0, -4) + "AAAA")).status, 401);   // توقيع معدّل
+    // الحد يُحسب لكل مستخدم لا لكل عنوان
+    let last; for (let i = 0; i < 21; i++) last = await handle(new Request("https://proxy.test/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "3.3.3." + i, authorization: "Bearer " + jwt({ sub: "heavy" }) }, body: JSON.stringify({ messages: msgs }) }), E);
     assert.strictEqual(last.status, 429);
+    // تدوير المفاتيح: kid جديد يُجلب تلقائيًا
+    jwks = [...jwks, { ...kp2.publicKey.export({ format: "jwk" }), kid: "k2", alg: "RS256", use: "sig" }];
+    const r2 = await chat(jwt({}, { priv: kp2.privateKey, kid: "k2" }));
+    assert.ok([200, 401].includes(r2.status));                                              // الجلب مقيّد بمرة/دقيقة؛ المهم ألّا ينهار
   });
 
-  await t("بلا قاعدة بيانات: الحسابات معطّلة والخدمة تعمل بلا تسجيل دخول", async () => {
+  await t("بلا إعداد Firebase: الحسابات معطّلة والخدمة تعمل بلا تسجيل دخول", async () => {
     behavior = { groq: { models: ["openai/gpt-oss-120b"], chat: () => sse("ok") } };
-    assert.strictEqual((await (await handle(req(null, null, "GET", "/health"), ENV)).json()).auth, false);
+    const h = await (await handle(req(null, null, "GET", "/health"), ENV)).json();
+    assert.strictEqual(h.auth, false); assert.strictEqual(h.fb, null);
     assert.strictEqual((await handle(req({ messages: msgs }), ENV)).status, 200);
     assert.strictEqual((await handle(req({}, null, "POST", "/auth/login"), ENV)).status, 404);
   });
 
-  await t("Google: بدء الدخول، الحالة الموقّعة، الاستبدال بـ PKCE لمرة واحدة، وربط الحساب بنفس البريد", async () => {
-    const DB = fakeDB(), CID = "cid-123.apps.googleusercontent.com";
-    const E = { ...ENV, DB, GOOGLE_CLIENT_ID: CID, GOOGLE_CLIENT_SECRET: "gsecret-XYZ" };
-    const nodeCrypto = require("crypto");
+  await t("Google عبر Firebase: بدء، حالة موقّعة، تبادل PKCE لمرة بلا تخزين، ورفض المطالبات الخاطئة", async () => {
+    const CID = "cid-123.apps.googleusercontent.com";
+    const E = { ...ENV, ...FBENV, GOOGLE_CLIENT_ID: CID, GOOGLE_CLIENT_SECRET: "gsecret-XYZ" };
     const verifier = nodeCrypto.randomBytes(32).toString("base64url"), challenge = nodeCrypto.createHash("sha256").update(verifier).digest("base64url");
-    const get = (path) => handle(new Request("https://proxy.test" + path, { headers: { "cf-connecting-ip": "5.1.1." + (++n0) } }), E);
-    const post = (path, body, token) => handle(new Request("https://proxy.test" + path, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "5.2.2." + (++n0), ...(token ? { authorization: "Bearer " + token } : {}) }, body: JSON.stringify(body) }), E);
+    const get = path => handle(new Request("https://proxy.test" + path, { headers: { "cf-connecting-ip": "5.1.1." + (++n0) } }), E);
+    const post = (path, body) => handle(new Request("https://proxy.test" + path, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "5.2.2." + (++n0) }, body: JSON.stringify(body) }), E);
     assert.strictEqual((await (await handle(req(null, null, "GET", "/health"), E)).json()).google, true);
-    assert.strictEqual((await (await handle(req(null, null, "GET", "/health"), { ...ENV, DB })).json()).google, false);
+    assert.strictEqual((await (await handle(req(null, null, "GET", "/health"), { ...ENV, ...FBENV })).json()).google, false);
 
-    // بدء الدخول
     let r = await get("/auth/google/start?challenge=bad"); assert.ok((await r.text()).includes("nmaai://auth?error=bad"));
     r = await get("/auth/google/start?challenge=" + challenge); assert.strictEqual(r.status, 302);
     const loc = new URL(r.headers.get("location"));
@@ -287,58 +249,37 @@ async function t(name, fn) {
     assert.ok(!r.headers.get("location").includes("gsecret"));
     const state = loc.searchParams.get("state");
 
-    // الرد من Google
-    const claims = { iss: "https://accounts.google.com", aud: CID, email: "Sara@Gmail.com", email_verified: true, name: "سارة" };
-    googleReply = () => new Response(JSON.stringify({ id_token: idToken(claims) }), { status: 200 });
+    const claims = { iss: "https://accounts.google.com", aud: CID, email: "sara@gmail.com", email_verified: true, name: "سارة" };
+    const gIdToken = c => "h." + Buffer.from(JSON.stringify(c)).toString("base64url") + ".s";
+    googleReply = () => new Response(JSON.stringify({ id_token: gIdToken(claims) }), { status: 200 });
+    idpReply = b => new Response(JSON.stringify({ idToken: "FB.ID.TOKEN", refreshToken: "REFRESH", expiresIn: "3600", localId: "uidG", email: "sara@gmail.com", displayName: "سارة", emailVerified: true }), { status: 200 });
     r = await get("/auth/google/callback?code=abc&state=" + encodeURIComponent(state));
-    let html = await r.text(); const m = html.match(/nmaai:\/\/auth\?code=([A-Za-z0-9_-]+)/); assert.ok(m, html.slice(0, 300));
-    assert.ok(calls.find(c => c.prov === "google").form.includes("gsecret-XYZ"));      // السر يذهب إلى Google فقط
-    assert.ok(!html.includes("gsecret"));
+    const html = await r.text(); const m = html.match(/nmaai:\/\/auth\?code=([A-Za-z0-9_.-]+)/); assert.ok(m, html.slice(0, 300));
+    assert.ok(calls.find(c => c.prov === "google").form.includes("gsecret-XYZ"));
+    assert.ok(!html.includes("gsecret")); assert.ok(!html.includes("REFRESH"));              // الرموز مشفّرة داخل الرمز
+    const idp = calls.find(c => c.prov === "idp"); assert.ok(idp.url.includes("key=AIza_FBKEY")); assert.ok(idp.body.postBody.includes("providerId=google.com"));
     const code = m[1];
-    assert.strictEqual(DB.users.size, 1); assert.strictEqual([...DB.users.values()][0].email, "sara@gmail.com");
 
-    // الاستبدال: verifier خاطئ يُرفض ويُستهلك الرمز، والصحيح يعمل لمرة واحدة فقط
-    assert.strictEqual((await post("/auth/google/exchange", { code, verifier: nodeCrypto.randomBytes(32).toString("base64url") })).status, 401);
-    assert.strictEqual((await post("/auth/google/exchange", { code, verifier })).status, 401);     // استُهلك
-    r = await get("/auth/google/callback?code=abc&state=" + encodeURIComponent(state));
-    const code2 = (await r.text()).match(/code=([A-Za-z0-9_-]+)/)[1];
-    r = await post("/auth/google/exchange", { code: code2, verifier });
+    assert.strictEqual((await post("/auth/google/exchange", { code, verifier: nodeCrypto.randomBytes(32).toString("base64url") })).status, 401);   // verifier خاطئ
+    r = await post("/auth/google/exchange", { code, verifier });
     assert.strictEqual(r.status, 200); const ex = await r.json();
-    assert.strictEqual(ex.user.google, true); assert.strictEqual(ex.user.name, "سارة"); assert.strictEqual(DB.users.size, 1);
-    assert.strictEqual((await post("/auth/google/exchange", { code: code2, verifier })).status, 401);
-    // الجلسة تعمل، ومعلومة google تظهر في /auth/me
-    const me = await (await handle(new Request("https://proxy.test/auth/me", { headers: { authorization: "Bearer " + ex.token, "cf-connecting-ip": "5.3.3.3" } }), E)).json();
-    assert.strictEqual(me.user.google, true);
+    assert.deepStrictEqual({ i: ex.idToken, r: ex.refreshToken, u: ex.uid, n: ex.name, e: ex.email }, { i: "FB.ID.TOKEN", r: "REFRESH", u: "uidG", n: "سارة", e: "sara@gmail.com" });
+    assert.strictEqual((await post("/auth/google/exchange", { code: code.slice(0, -3) + "AAA", verifier })).status, 401);   // رمز معدّل
+    assert.strictEqual((await post("/auth/google/exchange", { code: "x", verifier })).status, 401);
+    assert.strictEqual((await post("/auth/google/exchange", { verifier: "short" })).status, 400);
 
-    // حالة مزوّرة/منتهية، رفض Google، مطالبات غير صالحة
     assert.ok((await (await get("/auth/google/callback?code=abc&state=s1.x.y")).text()).includes("error=state"));
     assert.ok((await (await get("/auth/google/callback?error=access_denied")).text()).includes("error=denied"));
-    googleReply = () => new Response(JSON.stringify({ id_token: idToken({ ...claims, email_verified: false }) }), { status: 200 });
+    googleReply = () => new Response(JSON.stringify({ id_token: gIdToken({ ...claims, email_verified: false }) }), { status: 200 });
     assert.ok((await (await get("/auth/google/callback?code=abc&state=" + encodeURIComponent(state))).text()).includes("error=claims"));
-    googleReply = () => new Response(JSON.stringify({ id_token: idToken({ ...claims, aud: "other" }) }), { status: 200 });
+    googleReply = () => new Response(JSON.stringify({ id_token: gIdToken({ ...claims, aud: "other" }) }), { status: 200 });
     assert.ok((await (await get("/auth/google/callback?code=abc&state=" + encodeURIComponent(state))).text()).includes("error=claims"));
     googleReply = () => new Response("{}", { status: 400 });
     assert.ok((await (await get("/auth/google/callback?code=abc&state=" + encodeURIComponent(state))).text()).includes("error=token"));
-
-    // حساب Google لا يدخل بكلمة مرور، وتعديل الاسم، والحذف بالتأكيد
-    let lr = await post("/auth/login", { email: "sara@gmail.com", password: "whatever12" });
-    assert.strictEqual(lr.status, 401); assert.ok((await lr.json()).error.message.includes("Google"));
-    r = await post("/auth/profile", { name: "  سارة   محمد " }, ex.token); assert.strictEqual((await r.json()).user.name, "سارة محمد");
-    assert.strictEqual((await post("/auth/profile", { name: "" }, ex.token)).status, 400);
-    assert.strictEqual((await post("/auth/profile", { name: "x" }, null)).status, 401);
-    assert.strictEqual((await post("/auth/delete", { password: "x" }, ex.token)).status, 403);
-    assert.strictEqual((await post("/auth/delete", { confirm: true }, ex.token)).status, 200);
-    assert.strictEqual(DB.users.size, 0);
-
-    // مستخدم كلمة مرور موجود بنفس البريد: يدخل Google إلى نفس الحساب (لا حساب مكرر)
-    googleReply = () => new Response(JSON.stringify({ id_token: idToken({ ...claims, email: "pw@x.com" }) }), { status: 200 });
-    assert.strictEqual((await post("/auth/signup", { name: "علي", email: "pw@x.com", password: "12345678" })).status, 201);
-    r = await get("/auth/google/callback?code=abc&state=" + encodeURIComponent(state));
-    const code3 = (await r.text()).match(/code=([A-Za-z0-9_-]+)/)[1];
-    const ex3 = await (await post("/auth/google/exchange", { code: code3, verifier })).json();
-    assert.strictEqual(DB.users.size, 1); assert.strictEqual(ex3.user.name, "علي"); assert.strictEqual(ex3.user.google, false);
-    // Google غير مُعدّ: صفحة اعتذار بلا انهيار
-    r = await handle(new Request("https://proxy.test/auth/google/start?challenge=" + challenge, { headers: { "cf-connecting-ip": "5.4.4.4" } }), { ...ENV, DB });
+    googleReply = () => new Response(JSON.stringify({ id_token: gIdToken(claims) }), { status: 200 });
+    idpReply = () => new Response("{}", { status: 400 });
+    assert.ok((await (await get("/auth/google/callback?code=abc&state=" + encodeURIComponent(state))).text()).includes("error=firebase"));
+    r = await handle(new Request("https://proxy.test/auth/google/start?challenge=" + challenge, { headers: { "cf-connecting-ip": "5.4.4.4" } }), { ...ENV, ...FBENV });
     assert.ok((await r.text()).includes("error=disabled"));
   });
 

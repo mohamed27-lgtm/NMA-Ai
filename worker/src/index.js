@@ -1,4 +1,4 @@
-import { authUser, handleAuth } from "./auth.js";
+import { authUser, handleAuth, authConfigured, googleConfigured } from "./auth.js";
 
 /* NMA-Ai proxy: Cloudflare Worker يحتفظ بمفاتيح المزوّدين سرًّا ويمرّر طلبات المحادثة.
    واجهة متوافقة مع OpenAI:  GET /v1/models  و  POST /v1/chat/completions
@@ -165,7 +165,7 @@ export async function handle(req, env) {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
 
   if (url.pathname === "/" || url.pathname === "/health") {
-    return new Response(JSON.stringify({ ok: true, service: "nma-ai-proxy", providers: order(env).length, auth: !!env.DB, google: !!(env.DB && env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) }), {
+    return new Response(JSON.stringify({ ok: true, service: "nma-ai-proxy", providers: order(env).length, auth: authConfigured(env), google: googleConfigured(env), fb: authConfigured(env) ? { apiKey: env.FIREBASE_API_KEY, projectId: env.FIREBASE_PROJECT_ID } : null }), {
       headers: { "content-type": "application/json", ...CORS },
     });
   }
@@ -173,7 +173,7 @@ export async function handle(req, env) {
     return new Response(JSON.stringify({ data: [{ id: "nma-auto", object: "model" }] }), { headers: { "content-type": "application/json", ...CORS } });
   }
   if (url.pathname.startsWith("/auth/")) {
-    return env.DB ? handleAuth(req, env, url, CORS) : json(404, "الحسابات غير مفعّلة في هذه النسخة.");
+    return authConfigured(env) ? handleAuth(req, env, url, CORS) : json(404, "الحسابات غير مفعّلة في هذه النسخة.");
   }
   const isChat = url.pathname === "/v1/chat/completions" && req.method === "POST";
   const isImg = url.pathname === "/v1/images/generations" && req.method === "POST";
@@ -182,10 +182,11 @@ export async function handle(req, env) {
 
   // عند تفعيل الحسابات: لا خدمة بلا تسجيل دخول، والحد يُحسب لكل مستخدم لا لكل عنوان
   let ip = req.headers.get("cf-connecting-ip") || "unknown";
-  if (env.DB) {
+  if (authConfigured(env)) {
     let user = null;
     try { user = await authUser(req, env); } catch (e) { return json(503, "خدمة الحسابات غير متاحة مؤقتًا."); }
     if (!user) return json(401, "سجّل الدخول للمتابعة.");
+    if (!user.emailVerified) return json(403, "فعّل بريدك الإلكتروني أولًا للمتابعة.");
     ip = "u:" + user.id;
   }
   if (isImg) return generateImage(req, env, ip);

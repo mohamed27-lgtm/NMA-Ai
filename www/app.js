@@ -50,11 +50,24 @@
   var chats = store.get("nma.chats", []);
   var currentId = store.get("nma.current", null);
   var busy = false, controller = null;
-  // الحساب: الرمز والمستخدم يُحفظان محليًا. authOn = هل الخادم يشترط تسجيل الدخول؟
-  var token = store.get("nma.token", "") || "", user = store.get("nma.user", null), authOn = !!store.get("nma.authOn", false);
-
-  function cfg() { return { provider: "nma", apiKey: token, model: "nma-auto", baseUrl: workerUrl() }; }
+  // الحساب: جلسة Firebase تُحفظ محليًا. authOn = هل الخدمة تشترط تسجيل الدخول؟
+  var session = store.get("nma.session", null), authOn = !!store.get("nma.authOn", false), fbConf = store.get("nma.fb", null);
+  var FB = null;
+  function fb() { if (!FB && fbConf && window.NMAFirebase) FB = window.NMAFirebase.create(fbConf); return FB; }
+  function cfg() { return { provider: "nma", apiKey: session ? session.idToken : "", model: "nma-auto", baseUrl: workerUrl() }; }
+  // يجدّد الرمز قبل انتهائه؛ يستدعى قبل كل طلب شبكي
+  var refreshing = null;
+  async function ensureFresh() {
+    if (!session || !authOn || !fb()) return;
+    if (session.exp - Date.now() > 300000) return;
+    if (!refreshing) refreshing = (async function () {
+      try { var n = await fb().refresh(session); session = Object.assign({}, session, n); saveAccount(); }
+      catch (e) { if (e && e.kind === "session") sessionExpired(); /* غير ذلك: بلا إنترنت، نُبقي الجلسة */ }
+    })().finally(function () { refreshing = null; });
+    await refreshing;
+  }
   function isReady() { return !!workerUrl(); }
+  function needLogin() { return !!workerUrl() && authOn && !session; }
   function unavailable() { toast("الخدمة غير متاحة حاليًا. حاول لاحقًا."); }
   function saveSettings() { store.set("nma.settings", settings); }
   // عند الحفظ نحذف بيانات الصور الكاملة (نُبقي المصغّرة) كي لا يمتلئ تخزين الهاتف
@@ -69,7 +82,7 @@
       }) });
     });
   }
-  function saveChats() { store.set("nma.chats", persistable()); store.set("nma.current", currentId); }
+  function saveChats() { store.set("nma.chats", persistable()); store.set("nma.current", currentId); scheduleSync(); }
   function cur() { for (var i = 0; i < chats.length; i++) if (chats[i].id === currentId) return chats[i]; return null; }
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
@@ -175,7 +188,7 @@
       d.querySelector(".del").onclick = function (e) {
         e.stopPropagation(); if (busy) return;
         if (!confirm("حذف هذه المحادثة؟")) return;
-        chats = chats.filter(function (x) { return x.id !== c.id; });
+        markDeleted(c); chats = chats.filter(function (x) { return x.id !== c.id; });
         if (currentId === c.id) currentId = null;
         saveChats(); render();
       };
@@ -234,7 +247,7 @@
     updateHint(); scrollDown(true);
   }
 
-  function firstName() { return user && user.name ? String(user.name).split(" ")[0] : ""; }
+  function firstName() { return session && session.name ? String(session.name).split(" ")[0] : ""; }
   function greeting() {
     var h = new Date().getHours(), hi = h < 12 ? "صباح الخير" : h < 18 ? "مساء الخير" : "مساء الخير", n = firstName();
     return n ? hi + "، " + n : "كيف أساعدك اليوم؟";
@@ -293,6 +306,7 @@
     });
 
     try {
+      await ensureFresh();
       await P.streamChat(cfg(), {
         system: buildSystem(), temperature: 0.7, messages: history, signal: controller.signal,
         onToken: function (t) { bot.content += t; if (!raf) raf = requestAnimationFrame(paint); }
@@ -305,7 +319,7 @@
       setBusy(false); controller = null;
       if (!bot.content && !bot.error) c.messages.pop();   // أوقفه المستخدم قبل أي رد
       c.updated = Date.now(); saveChats(); render();
-      if (bot.error && bot.error.kind === "session") sessionExpired();
+      if (bot.error && bot.error.kind === "verify") showVerify(); else if (bot.error && bot.error.kind === "session") sessionExpired();
       if (settings.autoSpeak && !aborted && bot.content && !bot.error && window.speechSynthesis) speakText(bot.content, null);
     }
   }
@@ -315,6 +329,7 @@
     var atts = pending.slice(); stopSpeak();
     if ((!text && !atts.length) || busy) return;
     if (needLogin()) { showAuth(false); return; }
+    if (authOn && session && !session.emailVerified) { showVerify(); return; }
     if (!isReady()) { unavailable(); return; }
     var c = cur();
     if (!c) { c = { id: uid(), title: "محادثة جديدة", messages: [], updated: Date.now() }; chats.push(c); currentId = c.id; }
@@ -462,7 +477,7 @@
       clearTimeout(recTimer); micBtn.classList.remove("rec"); micBtn.classList.add("wait");
       var blob = new Blob(recChunks, { type: r.mimeType || type || "audio/webm" });
       try {
-        var text = await P.transcribe(cfg(), blob);
+        await ensureFresh(); var text = await P.transcribe(cfg(), blob);
         if (!text) toast("لم أسمع كلامًا واضحًا. حاول مرة أخرى.");
         else { input.value = (input.value ? input.value + " " : "") + text; autosize(); input.focus(); }
         micReset();
@@ -488,6 +503,7 @@
     if (!/[\u0600-\u06FF]/.test(text)) return text;
     var out = "";
     try {
+      await ensureFresh();
       await P.streamChat(cfg(), { system: "Rewrite the user's request as one concise, vivid English prompt for an image generator (max 50 words). Output ONLY the prompt, no quotes or explanations.", temperature: 0.4, messages: [{ role: "user", content: text }], signal: signal, onToken: function (t) { out += t; } });
     } catch (e) { if (e && e.name === "AbortError") throw e; }
     out = out.trim().replace(/^["'“]+|["'”]+$/g, "");
@@ -500,7 +516,7 @@
     scrollDown(true); controller = new AbortController(); setBusy(true);
     try {
       var ep = await englishPrompt(text, controller.signal);
-      var url = await P.generateImage(cfg(), ep, controller.signal);
+      await ensureFresh(); var url = await P.generateImage(cfg(), ep, controller.signal);
       var small = await shrink(url, 512).catch(function () { return url; });
       bot.genImage = { prompt: text, data: url, small: small };
       bot.content = "🎨 " + text;
@@ -510,7 +526,7 @@
       bot.loading = false; setBusy(false); controller = null;
       if (!bot.genImage && !bot.error) c.messages.pop();
       c.updated = Date.now(); saveChats(); render();
-      if (bot.error && bot.error.kind === "session") sessionExpired();
+      if (bot.error && bot.error.kind === "verify") showVerify(); else if (bot.error && bot.error.kind === "session") sessionExpired();
     }
   }
 
@@ -556,9 +572,12 @@
     Array.prototype.forEach.call($("themeSeg").querySelectorAll("button"), function (b) { b.setAttribute("aria-checked", b.dataset.theme === settings.theme ? "true" : "false"); });
   }
   function fillSettings() {
-    var on = !!(authOn && user && token);
+    var on = !!(authOn && session);
     $("accountSec").hidden = !on;
-    if (user) { $("accName").textContent = user.name; $("accEmail").textContent = user.email; $("accAvatar").textContent = initial(user.name); $("nameEdit").value = user.name; }
+    if (on) {
+      $("accName").textContent = session.name || session.email; $("accEmail").textContent = session.email; $("accAvatar").textContent = initial(session.name || session.email); $("nameEdit").value = session.name || "";
+      $("changePw").hidden = !!session.google; paintSync(); $("pwStatus").textContent = "";
+    }
     $("nameStatus").textContent = ""; $("nameStatus").className = "";
     $("delBox").hidden = true; $("delPass").value = ""; $("delErr").hidden = true;
     $("about").value = settings.about || ""; $("tone").value = settings.tone || "";
@@ -580,73 +599,118 @@
     if (!n) { st.textContent = "اكتب اسمًا."; st.className = "bad"; return; }
     b.disabled = true; st.textContent = ""; st.className = "";
     try {
-      var r = await P.account(cfg(), "profile", { name: n }, token);
-      user = r.user; saveAccount(); renderAccount(); fillSettings();
+      await ensureFresh();
+      session.name = await fb().updateName(session.idToken, n.slice(0, 60)); saveAccount(); renderAccount(); fillSettings();
       $("nameStatus").textContent = "تم الحفظ ✓"; $("nameStatus").className = "ok"; render();
     } catch (e) { st.textContent = e.message || "تعذّر الحفظ."; st.className = "bad"; if (e && e.kind === "session") { closeTop(); sessionExpired(); } }
     b.disabled = false;
   };
+  $("changePw").onclick = async function () {
+    var st = $("pwStatus"); st.textContent = "…";
+    try { await fb().sendReset(session.email); st.textContent = "أُرسل الرابط إلى بريدك ✓"; }
+    catch (e) { st.textContent = e.message || "تعذّر الإرسال."; }
+  };
   $("wipe").onclick = function () {
-    if (!confirm("سيتم حذف كل المحادثات من هذا الجهاز نهائيًا. متأكد؟")) return;
-    chats = []; currentId = null; saveChats(); closeTop(); render();
+    if (!confirm(session && authOn ? "سيتم حذف كل المحادثات من جميع أجهزتك نهائيًا. متأكد؟" : "سيتم حذف كل المحادثات من هذا الجهاز نهائيًا. متأكد؟")) return;
+    chats.forEach(markDeleted); chats = []; currentId = null; saveChats(); closeTop(); render();
   };
 
-  /* ---------- الحساب وتسجيل الدخول ---------- */
+  /* ---------- الحساب وتسجيل الدخول (Firebase) ---------- */
   var authMode = "login", googleOn = !!store.get("nma.googleOn", false);
   function initial(n) { return (String(n || "").trim().charAt(0) || "؟").toUpperCase(); }
-  function needLogin() { return !!workerUrl() && authOn && !token; }
   function renderAccount() {
-    $("sbName").textContent = user ? user.name : "NMA-Ai";
-    $("sbEmail").textContent = user ? user.email : "الإعدادات";
-    $("sbAvatar").textContent = user ? initial(user.name) : "✦";
+    var on = authOn && session;
+    $("sbName").textContent = on ? (session.name || session.email) : "NMA-Ai";
+    $("sbEmail").textContent = on ? session.email : "الإعدادات";
+    $("sbAvatar").textContent = on ? initial(session.name || session.email) : "✦";
   }
-  function saveAccount() { store.set("nma.token", token); store.set("nma.user", user); store.set("nma.authOn", authOn); }
+  function saveAccount() { store.set("nma.session", session); store.set("nma.authOn", authOn); }
   function showAuth(loading, msg) {
     $("auth").hidden = false; $("authSpin").hidden = !loading; $("authBody").hidden = !!loading;
-    if (!loading) { setAuthError(msg || ""); $("googleBox").hidden = !googleOn; }
+    if (!loading) { showMain(); setAuthError(msg || ""); $("googleBox").hidden = !googleOn; }
   }
   function hideAuth() { $("auth").hidden = true; }
+  function showMain() { $("authMain").hidden = false; $("verifyPane").hidden = true; }
   function setAuthError(msg, field) {
-    var e = $("aErr"); e.textContent = msg || ""; e.hidden = !msg;
+    var e = $("aErr"); e.textContent = msg || ""; e.hidden = !msg; $("aOk").hidden = true;
     ["aName", "aEmail", "aPass"].forEach(function (id) { $(id).classList.toggle("bad", !!msg && id === field); });
     if (msg && field) $(field).focus();
   }
   function setAuthMode(m) {
-    authMode = m; var su = m === "signup";
-    $("authTitle").textContent = su ? "أنشئ حسابك" : "مرحبًا بعودتك";
-    $("authSub").textContent = su ? "ابدأ محادثة ذكية بالعربية في ثوانٍ." : "سجّل الدخول لمتابعة محادثاتك.";
-    $("aSubmit").textContent = su ? "إنشاء حساب" : "تسجيل الدخول";
-    $("aSwitchText").textContent = su ? "لديك حساب بالفعل؟" : "ليس لديك حساب؟";
-    $("aSwitch").textContent = su ? "تسجيل الدخول" : "إنشاء حساب";
-    $("nameRow").hidden = !su; $("aHint").hidden = !su;
+    authMode = m; var su = m === "signup", rs = m === "reset";
+    $("authTitle").textContent = rs ? "استعادة كلمة المرور" : su ? "أنشئ حسابك" : "مرحبًا بعودتك";
+    $("authSub").textContent = rs ? "اكتب بريدك وسنرسل لك رابطًا لتعيين كلمة مرور جديدة." : su ? "ابدأ محادثة ذكية بالعربية في ثوانٍ." : "سجّل الدخول لمتابعة محادثاتك.";
+    $("aSubmit").textContent = rs ? "إرسال رابط الاستعادة" : su ? "إنشاء حساب" : "تسجيل الدخول";
+    $("aSwitchText").textContent = su ? "لديك حساب بالفعل؟" : rs ? "تذكّرتها؟" : "ليس لديك حساب؟";
+    $("aSwitch").textContent = su || rs ? "تسجيل الدخول" : "إنشاء حساب";
+    $("nameRow").hidden = !su; $("aHint").hidden = !su; $("aPass").closest("label").hidden = rs; $("aForgot").hidden = m !== "login";
+    $("googleBox").hidden = !googleOn || rs;
     $("aPass").autocomplete = su ? "new-password" : "current-password";
     setAuthError("");
   }
   $("aSwitch").onclick = function () { setAuthMode(authMode === "login" ? "signup" : "login"); };
+  $("aForgot").onclick = function () { setAuthMode("reset"); };
   $("aToggle").onclick = function () { var k = $("aPass"), show = k.type === "password"; k.type = show ? "text" : "password"; this.textContent = show ? "إخفاء" : "إظهار"; };
   $("authForm").addEventListener("submit", async function (ev) {
     ev.preventDefault();
-    var name = $("aName").value.trim(), email = $("aEmail").value.trim(), pw = $("aPass").value, su = authMode === "signup";
+    var name = $("aName").value.trim().replace(/\s+/g, " "), email = $("aEmail").value.trim(), pw = $("aPass").value, su = authMode === "signup", rs = authMode === "reset";
     if (su && !name) return setAuthError("اكتب اسمك.", "aName");
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return setAuthError("اكتب بريدًا إلكترونيًا صحيحًا.", "aEmail");
-    if (!pw) return setAuthError("اكتب كلمة المرور.", "aPass");
+    if (!rs && !pw) return setAuthError("اكتب كلمة المرور.", "aPass");
     if (su && pw.length < 8) return setAuthError("كلمة المرور قصيرة: 8 أحرف على الأقل.", "aPass");
+    if (!fb()) return setAuthError("الخدمة غير متاحة حاليًا. حاول لاحقًا.");
     var btn = $("aSubmit"), label = btn.textContent; btn.disabled = true; btn.textContent = "لحظة…"; setAuthError("");
     try {
-      afterLogin(await P.account(cfg(), authMode, su ? { name: name, email: email, password: pw } : { email: email, password: pw }));
-      $("aPass").value = ""; $("aName").value = "";
-    } catch (e) { setAuthError(e.message || "تعذّر إتمام الطلب.", e.status === 409 ? "aEmail" : "aPass"); }
+      if (rs) {
+        try { await fb().sendReset(email); } catch (e) { if (e.code !== "EMAIL_NOT_FOUND") throw e; }       // لا نكشف وجود البريد
+        var ok = $("aOk"); ok.textContent = "إن كان هذا البريد مسجّلًا فقد أرسلنا إليه رابط الاستعادة. تحقق من صندوق الوارد (والرسائل غير المرغوبة)."; ok.hidden = false;
+      } else {
+        afterLogin(su ? await fb().signUp(name, email, pw) : await fb().signIn(email, pw));
+        $("aPass").value = ""; $("aName").value = "";
+      }
+    } catch (e) { setAuthError(e.message || "تعذّر إتمام الطلب.", e.code === "EMAIL_EXISTS" ? "aEmail" : rs ? "aEmail" : "aPass"); }
     btn.disabled = false; btn.textContent = label;
   });
-  function afterLogin(r) {
+  function afterLogin(sn) {
     var owner = store.get("nma.owner", null);
-    if (owner && owner !== r.user.id) { chats = []; currentId = null; }       // حساب آخر على نفس الجهاز: لا نعرض محادثات غيره
-    store.set("nma.owner", r.user.id);
-    token = r.token; user = r.user; authOn = true; saveAccount(); saveChats();
-    hideAuth(); renderAccount(); render();
+    if (owner && owner !== sn.uid) { chats = []; currentId = null; store.set("nma.deleted", []); }     // حساب آخر على نفس الجهاز
+    store.set("nma.owner", sn.uid);
+    session = sn; authOn = true; saveAccount(); saveChats(); renderAccount();
+    if (!sn.emailVerified) { showVerify(); return; }
+    hideAuth(); render(); syncNow();
   }
+  /* تفعيل البريد: الخدمة لا تعمل قبل التفعيل */
+  function showVerify(msg) {
+    if (!session) return;
+    $("auth").hidden = false; $("authSpin").hidden = true; $("authBody").hidden = false;
+    $("authMain").hidden = true; $("verifyPane").hidden = false;
+    $("authTitle").textContent = "فعّل بريدك الإلكتروني";
+    $("authSub").textContent = "أرسلنا رابط التفعيل إلى:";
+    $("vEmail").textContent = session.email; $("vErr").hidden = !msg; $("vErr").textContent = msg || ""; $("vOk").hidden = true;
+  }
+  async function checkVerified(silent) {
+    if (!session || !fb()) return;
+    var b = $("vCheck"); b.disabled = true;
+    try {
+      var n = await fb().refresh(session);
+      session = Object.assign({}, session, n); saveAccount();
+      if (session.emailVerified) { hideAuth(); renderAccount(); render(); syncNow(); b.disabled = false; return; }
+      if (!silent) showVerify("لم يُفعَّل البريد بعد. افتح الرابط في رسالتنا ثم اضغط من جديد.");
+    } catch (e) { if (!silent) showVerify(e.message); if (e && e.kind === "session") sessionExpired(); }
+    b.disabled = false;
+  }
+  $("vCheck").onclick = function () { checkVerified(false); };
+  $("vResend").onclick = async function () {
+    var ok = $("vOk"), er = $("vErr"); er.hidden = true; ok.hidden = true; this.disabled = true;
+    try { await ensureFresh(); await fb().sendVerify(session.idToken); ok.textContent = "أعدنا إرسال الرابط. تحقق من بريدك."; ok.hidden = false; }
+    catch (e) { er.textContent = e.message || "تعذّر الإرسال."; er.hidden = false; }
+    var self = this; setTimeout(function () { self.disabled = false; }, 15000);
+  };
+  $("vOut").onclick = function () { leaveAccount(true); setAuthMode("login"); showAuth(false); render(); };
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && session && !session.emailVerified && !$("verifyPane").hidden) checkVerified(true); });
+
   /* الدخول بـ Google: يُفتح متصفح النظام (Google تمنع الدخول داخل WebView)، ثم تعود الصفحة إلى التطبيق برابط عميق
-     يحمل رمزًا مؤقتًا نستبدله بجلسة مع إثبات PKCE. */
+     يحمل رمزًا مؤقتًا نستبدله بجلسة Firebase مع إثبات PKCE. */
   function b64url(buf) { var b = new Uint8Array(buf), s = ""; for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
   async function startGoogle() {
     try {
@@ -665,8 +729,10 @@
     store.set("nma.gv", "");
     if (!code || !ver) { setAuthMode("login"); showAuth(false, "تعذّر الدخول بـ Google. حاول مرة أخرى."); return; }
     showAuth(true);
-    try { afterLogin(await P.account(cfg(), "googleExchange", { code: code, verifier: ver })); }
-    catch (e) { setAuthMode("login"); showAuth(false, e.message || "تعذّر الدخول بـ Google."); }
+    try {
+      var r = await P.account(cfg(), "googleExchange", { code: code, verifier: ver });
+      afterLogin({ idToken: r.idToken, refreshToken: r.refreshToken, exp: Date.now() + (Number(r.expiresIn) || 3600) * 1000, uid: r.uid, email: r.email, name: r.name, emailVerified: r.emailVerified !== false, google: true });
+    } catch (e) { setAuthMode("login"); showAuth(false, e.message || "تعذّر الدخول بـ Google."); }
   }
   $("googleBtn").onclick = startGoogle;
   window.addEventListener("nma:deeplink", function (e) { handleDeepLink(e.detail); });
@@ -677,44 +743,116 @@
     if (A.getLaunchUrl) A.getLaunchUrl().then(function (r) { if (r && r.url) handleDeepLink(r.url); }).catch(function () {});
   })();
   function sessionExpired() {
-    if (!token && !user) return;
-    token = ""; saveAccount(); setAuthMode("login"); showAuth(false, "انتهت جلستك. سجّل الدخول من جديد.");
-    if (user) $("aEmail").value = user.email;
+    if (!session) return;
+    var email = session.email; session = null; saveAccount(); renderAccount(); setAuthMode("login"); showAuth(false, "انتهت جلستك. سجّل الدخول من جديد.");
+    $("aEmail").value = email || "";
   }
-  function leaveAccount() {          // خروج أو حذف: نمسح بيانات الحساب والمحادثات المحلية
-    token = ""; user = null; chats = []; currentId = null; saveAccount(); store.set("nma.owner", null); saveChats(); renderAccount();
+  function leaveAccount(keepNothing) {          // خروج أو حذف: نمسح الجلسة والمحادثات المحلية (تبقى في السحابة)
+    session = null; chats = []; currentId = null; saveAccount(); store.set("nma.owner", null); store.set("nma.deleted", []); saveChats(); renderAccount();
   }
   $("logout").onclick = function () { if (busy) return; leaveAccount(); closeTop(); setAuthMode("login"); showAuth(false); render(); };
   $("deleteAcc").onclick = function () {
-    var g = !!(user && user.google);
+    var g = !!(session && session.google);
     $("delPass").hidden = g;
-    $("delText").textContent = g ? "سيُحذف حسابك نهائيًا، وتُمسح المحادثات من هذا الجهاز. هذا لا يمكن التراجع عنه." : "سيُحذف حسابك نهائيًا، وتُمسح المحادثات من هذا الجهاز. أدخل كلمة المرور للتأكيد.";
+    $("delText").textContent = g ? "سيُحذف حسابك ومحادثاتك المحفوظة نهائيًا. هذا لا يمكن التراجع عنه." : "سيُحذف حسابك ومحادثاتك المحفوظة نهائيًا. أدخل كلمة المرور للتأكيد.";
     $("delBox").hidden = false; if (!g) $("delPass").focus();
   };
   $("delCancel").onclick = function () { $("delBox").hidden = true; $("delPass").value = ""; $("delErr").hidden = true; };
   $("delGo").onclick = async function () {
-    var pw = $("delPass").value, er = $("delErr"), b = this;
-    var g = !!(user && user.google);
+    var pw = $("delPass").value, er = $("delErr"), b = this, g = !!(session && session.google);
     if (!g && !pw) { er.textContent = "أدخل كلمة المرور."; er.hidden = false; return; }
     b.disabled = true; er.hidden = true;
     try {
-      await P.account(cfg(), "remove", g ? { confirm: true } : { password: pw }, token);
+      var s = session;
+      if (!g) s = await fb().signIn(session.email, pw);       // إعادة مصادقة (مطلوبة لحذف الحساب)
+      else await ensureFresh();
+      try { var list = await fb().listChats(s); for (var i = 0; i < list.length; i++) await fb().delChat(s, list[i].id); } catch (e2) { if (e2.kind === "session" || e2.kind === "network") throw e2; }
+      await fb().remove(s.idToken);
       leaveAccount(); closeTop(); setAuthMode("signup"); showAuth(false); render();
-    } catch (e) { er.textContent = e.message || "تعذّر حذف الحساب."; er.hidden = false; }
+    } catch (e) {
+      er.textContent = e.kind === "reauth" ? "لأسباب أمنية، سجّل الخروج ثم ادخل بـ Google من جديد وأعد المحاولة." : (e.message || "تعذّر حذف الحساب."); er.hidden = false;
+    }
     b.disabled = false;
   };
+
+  /* ---------- مزامنة المحادثات (Firestore) ---------- */
+  var syncing = false, syncTimer = null, syncState = store.get("nma.syncAt", 0), syncErr = "";
+  function syncOn() { return !!(authOn && session && session.emailVerified && fb()); }
+  function markDeleted(c) {
+    if (!c || !c.synced) return;
+    var d = store.get("nma.deleted", []); if (d.indexOf(c.id) < 0) { d.push(c.id); store.set("nma.deleted", d); }
+    scheduleSync();
+  }
+  function paintSync() {
+    var el = $("syncStatus"); if (!el) return;
+    el.textContent = syncing ? "جارٍ المزامنة…" : syncErr ? syncErr : syncState ? "آخر مزامنة: " + new Date(syncState).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" }) : "لم تتم بعد";
+  }
+  function scheduleSync() { if (!syncOn()) return; clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 2500); }
+  // نص المحادثة فقط: بلا بيانات الصور الكاملة، ونحافظ على الحجم تحت حد Firestore (1MB)
+  function cloudPayload(c) {
+    var msgs = c.messages.filter(function (m) { return !m.loading; }).map(function (m) {
+      var o = { role: m.role, content: m.content };
+      if (m.error) o.error = { message: m.error.message, kind: m.error.kind };
+      if (m.attachments) o.attachments = m.attachments.map(function (a) { return a.kind === "image" ? { kind: "image", name: a.name, mime: a.mime } : { kind: a.kind, name: a.name, text: a.text }; });
+      if (m.genImage) o.genImage = { prompt: m.genImage.prompt };
+      return o;
+    });
+    var data = JSON.stringify(msgs);
+    while (data.length > 800000 && msgs.length > 2) { msgs.shift(); data = JSON.stringify(msgs); }
+    return data;
+  }
+  async function syncNow() {
+    if (!syncOn()) return;
+    if (busy) { scheduleSync(); return; }
+    if (syncing) return;
+    syncing = true; syncErr = ""; paintSync();
+    try {
+      await ensureFresh(); if (!session) return;
+      var s = session, remote = await fb().listChats(s), byId = {}, deleted = store.get("nma.deleted", []), changed = false;
+      remote.forEach(function (r) { byId[r.id] = r; });
+      // حذف ما حُذف محليًا
+      for (var i = 0; i < deleted.length; i++) { await fb().delChat(s, deleted[i]); delete byId[deleted[i]]; }
+      store.set("nma.deleted", []);
+      // سحب الجديد/الأحدث، وحذف محليًا ما حُذف من جهاز آخر
+      var localById = {}; chats.forEach(function (c) { localById[c.id] = c; });
+      Object.keys(byId).forEach(function (id) {
+        var r = byId[id], l = localById[id];
+        if (!l) { chats.push({ id: id, title: r.title, messages: r.messages, updated: r.updated, synced: r.updated }); changed = true; }
+        else if (r.updated > l.updated) { l.title = r.title; l.messages = r.messages; l.updated = r.updated; l.synced = r.updated; changed = true; }
+      });
+      chats = chats.filter(function (c) { if (c.synced && !byId[c.id]) { changed = true; return false; } return true; });
+      if (!cur()) currentId = null;
+      // رفع الجديد/المعدّل
+      for (var k = 0; k < chats.length; k++) {
+        var c = chats[k]; if (c.messages.length === 0 || (c.synced && c.synced >= c.updated)) continue;
+        var stamp = c.updated;
+        await fb().putChat(s, { id: c.id, title: c.title, updated: stamp, data: cloudPayload(c) });
+        c.synced = stamp;
+      }
+      syncState = Date.now(); store.set("nma.syncAt", syncState); saveChats();
+      if (changed) render();
+    } catch (e) {
+      if (e && e.kind === "session") sessionExpired();
+      else syncErr = e && e.kind === "network" ? "بلا اتصال — ستتم المزامنة لاحقًا" : (e && e.message) || "تعذّرت المزامنة.";
+    } finally { syncing = false; paintSync(); }
+  }
+  $("syncNow").onclick = function () { syncNow(); };
+  window.addEventListener("online", scheduleSync);
+
   async function bootAuth() {
     if (!workerUrl()) { hideAuth(); return; }
-    if (!token && !authOn) showAuth(true);            // لا نعرف بعد: مؤشر انتظار قصير بدل وميض الشاشات
+    if (!session && !authOn) showAuth(true);            // لا نعرف بعد: مؤشر انتظار قصير بدل وميض الشاشات
     var info = await P.serviceInfo(cfg());
-    if (info) { authOn = !!info.auth; googleOn = !!info.google; store.set("nma.authOn", authOn); store.set("nma.googleOn", googleOn); }
+    if (info) {
+      authOn = !!info.auth && !!info.fb; googleOn = !!info.google; fbConf = info.fb || null;
+      store.set("nma.authOn", authOn); store.set("nma.googleOn", googleOn); store.set("nma.fb", fbConf);
+    }
     if (!authOn) { hideAuth(); return; }
-    if (!token) { setAuthMode("login"); showAuth(false); return; }
+    if (!session) { setAuthMode("login"); showAuth(false); return; }
+    renderAccount();
+    if (!session.emailVerified) { hideAuth(); showVerify(); checkVerified(true); return; }
     hideAuth();
-    try {
-      var me = await P.account(cfg(), "me", null, token);
-      user = me.user; saveAccount(); renderAccount(); render();
-    } catch (e) { if (e && e.kind === "session") sessionExpired(); /* غير ذلك: بلا إنترنت، نُبقي الجلسة */ }
+    await ensureFresh(); syncNow();
   }
   $("chatSearch").addEventListener("input", renderList);
 

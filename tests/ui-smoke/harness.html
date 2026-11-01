@@ -16,7 +16,7 @@ else {                            // الخدمة المدمجة: لا إعدا�
 }
 
 const f = document.getElementById("f");
-fetch("/api/_authmode?on=" + (S === "auth" ? 1 : 0)).then(() => { f.src = "/www/index.html"; });
+fetch("/api/_authmode?on=" + (["auth", "verify", "reset"].includes(S) ? 1 : 0)).then(() => { f.src = "/www/index.html"; });
 let started = false;
 f.onload = async () => {
   if (started) return; started = true;
@@ -71,53 +71,102 @@ f.onload = async () => {
       results.regenKeepsCount = d.querySelectorAll(".msg").length === before;
     }
     if (S === "auth") {
+      const hook = async q => (await fetch("/api/_fb?" + q)).json();
+      const LS = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
       await until(() => !$("auth").hidden && !$("authBody").hidden, 4000);
       results.overlayShown = !$("auth").hidden && $("authTitle").textContent.indexOf("عودتك") >= 0;
-      results.nameHiddenInLogin = $("nameRow").hidden;
+      results.nameHiddenInLogin = $("nameRow").hidden && !$("aForgot").hidden;
       $("aSwitch").click();
-      results.signupMode = !$("nameRow").hidden && $("aSubmit").textContent === "إنشاء حساب" && $("aPass").autocomplete === "new-password";
+      results.signupMode = !$("nameRow").hidden && $("aSubmit").textContent === "إنشاء حساب" && $("aPass").autocomplete === "new-password" && $("aForgot").hidden;
       const fill = (n, e, p) => { $("aName").value = n; $("aEmail").value = e; $("aPass").value = p; };
-      const submit = async () => { $("authForm").dispatchEvent(new w.Event("submit", { cancelable: true })); await sleep(250); };
+      const submit = async () => { $("authForm").dispatchEvent(new w.Event("submit", { cancelable: true })); await sleep(350); };
       fill("", "", ""); await submit();
       results.valName = /اسمك/.test($("aErr").textContent);
       fill("علي أحمد", "bad-email", "12345678"); await submit();
       results.valEmail = /بريدًا/.test($("aErr").textContent);
       fill("علي أحمد", "ali@x.com", "123"); await submit();
       results.valPass = /8 أحرف/.test($("aErr").textContent);
-      fill("علي أحمد", "taken@x.com", "12345678"); await submit();
-      results.dupEmail = /مسجّل مسبقًا/.test($("aErr").textContent) && !$("auth").hidden;
-      fill("علي أحمد", "ali@x.com", "12345678"); await submit();
+      // إنشاء حساب: يظهر طلب التفعيل ولا تعمل الخدمة قبله
+      fill("علي أحمد", "ali@x.com", "pass-1234"); await submit();
+      await until(() => !$("verifyPane").hidden, 3000);
+      results.verifyShown = !$("auth").hidden && !$("verifyPane").hidden && $("authMain").hidden && $("vEmail").textContent === "ali@x.com";
+      let st = await hook("");
+      results.verifyMailSent = st.mails.some(m => m.type === "verify" && m.email === "ali@x.com");
+      results.nameSavedInFirebase = st.users[0].verified === false;
+      results.passwordNotStored = !/pass-1234/.test(JSON.stringify(Object.assign({}, localStorage)));
+      $("vCheck").click(); await sleep(500);
+      results.notVerifiedYet = !$("vErr").hidden && /لم يُفعَّل/.test($("vErr").textContent) && !$("auth").hidden;
+      $("vResend").click(); await sleep(400);
+      results.resendOk = !$("vOk").hidden;
+      await hook("verify=ali@x.com");
+      $("vCheck").click();
       await until(() => $("auth").hidden, 3000);
-      results.signedUp = $("auth").hidden && localStorage.getItem("nma.token") === JSON.stringify("tok-ali@x.com");
+      results.verifiedEntersApp = $("auth").hidden && LS("nma.session").emailVerified === true;
       results.sidebarUser = $("sbName").textContent === "علي أحمد" && $("sbEmail").textContent === "ali@x.com" && $("sbAvatar").textContent === "ع";
       results.greeting = /علي/.test(d.querySelector(".welcome h2").textContent);
-      results.passwordNotStored = !/12345678/.test(JSON.stringify(Object.assign({}, localStorage)));
       await ask("اشرح لي الذكاء الاصطناعي");
       results.chatWorksWithToken = /رد تجريبي/.test(d.querySelector(".msg.bot .bubble").textContent) && !d.querySelector(".errbox");
-      // إعدادات وحساب
+      // المزامنة إلى Firestore
+      await sleep(3200);
+      st = await hook("");
+      const uidA = st.users[0].uid, mine = st.docs[uidA] || {};
+      results.syncedUp = Object.keys(mine).length === 1 && JSON.parse(Object.values(mine)[0].data).some(m => m.role === "user" && /الذكاء الاصطناعي/.test(m.content));
+      results.syncStamp = LS("nma.chats")[0].synced === LS("nma.chats")[0].updated;
+      // محادثة وصلت من جهاز آخر
+      await hook("seed=" + uidA + "|remote1|من الجهاز الآخر|" + (Date.now() + 5000) + "|سؤال بعيد");
       $("openSettingsSb").click(); await sleep(300);
       results.accountSec = !$("accountSec").hidden && $("accEmail").textContent === "ali@x.com" && $("accName").textContent === "علي أحمد";
+      results.syncStatusShown = /آخر مزامنة/.test($("syncStatus").textContent);
+      $("syncNow").click(); await sleep(700);
+      results.pulledRemote = LS("nma.chats").some(c => c.id === "remote1" && c.title === "من الجهاز الآخر" && c.messages.length === 2);
+      // الحذف يُزامَن
+      $("closeSettings").click(); await sleep(300);
+      $("menuBtn").click(); await sleep(300);
+      const delBtn = [...d.querySelectorAll("#chatList .chat-item")].find(x => /من الجهاز الآخر/.test(x.textContent)).querySelector(".del");
+      w.confirm = () => true; delBtn.click(); await sleep(3300);
+      st = await hook(""); results.deleteSynced = !(st.docs[uidA] || {}).remote1;
+      $("scrim").click(); await sleep(500);
+      // حُذفت من جهاز آخر -> تُحذف محليًا
+      const myId = Object.keys(st.docs[uidA])[0]; await hook("unseed=" + uidA + "|" + myId);
+      $("openSettingsSb").click(); await sleep(300);
+      $("syncNow").click(); await sleep(700);
+      results.remoteDeletePropagates = !LS("nma.chats").some(c => c.id === myId);
+      // تغيير الاسم
+      $("nameEdit").value = "علي محمد"; $("nameSave").click(); await sleep(500);
+      results.nameSaved = $("sbName").textContent === "علي محمد" && /تم الحفظ/.test($("nameStatus").textContent);
+      // تغيير كلمة المرور يرسل بريد استعادة
+      $("changePw").click(); await sleep(400);
+      results.changePwMail = (await hook("")).mails.some(m => m.type === "reset" && m.email === "ali@x.com") && /أُرسل/.test($("pwStatus").textContent);
       // حذف بكلمة مرور خاطئة
       $("deleteAcc").click();
-      $("delPass").value = "nope"; $("delGo").click(); await sleep(300);
-      results.delWrong = !$("delErr").hidden && /غير صحيحة/.test($("delErr").textContent) && !!localStorage.getItem("nma.token");
+      $("delPass").value = "nope"; $("delGo").click(); await sleep(400);
+      results.delWrong = !$("delErr").hidden && /غير صحيحة/.test($("delErr").textContent) && !!LS("nma.session");
       $("delCancel").click();
-      // خروج: يمسح المحادثات والرمز
+      // خروج: يمسح المحادثات والجلسة محليًا
       $("logout").click(); await sleep(400);
-      results.loggedOut = !$("auth").hidden && !JSON.parse(localStorage.getItem("nma.token") || '""') && JSON.parse(localStorage.getItem("nma.chats")).length === 0;
+      results.loggedOut = !$("auth").hidden && !LS("nma.session") && LS("nma.chats").length === 0;
       results.sidebarReset = $("sbName").textContent === "NMA-Ai";
       // دخول بكلمة خاطئة ثم صحيحة
       fill("", "ali@x.com", "wrong-pass"); await submit();
       results.loginWrong = /غير صحيحة/.test($("aErr").textContent) && !$("auth").hidden;
       fill("", "ali@x.com", "pass-1234"); await submit();
       await until(() => $("auth").hidden, 3000);
-      results.loginOk = $("auth").hidden && !!localStorage.getItem("nma.token");
-      // الدخول بـ Google
+      results.loginOk = $("auth").hidden && !!LS("nma.session");
+      await sleep(900);
+      // نسيت كلمة المرور
       $("openSettingsSb").click(); await sleep(300); $("logout").click(); await sleep(400);
+      $("aForgot").click();
+      results.resetMode = $("authTitle").textContent.indexOf("استعادة") >= 0 && $("aPass").closest("label").hidden && $("aSubmit").textContent.indexOf("إرسال") >= 0;
+      fill("", "nobody@x.com", ""); await submit();
+      results.resetNoLeak = !$("aOk").hidden && $("aErr").hidden;           // لا نكشف وجود البريد
+      fill("", "ali@x.com", ""); await submit();
+      results.resetSent = (await hook("")).mails.filter(m => m.type === "reset" && m.email === "ali@x.com").length >= 2;
+      $("aSwitch").click(); results.backToLogin = $("authTitle").textContent.indexOf("عودتك") >= 0 && !$("aPass").closest("label").hidden;
+      // الدخول بـ Google
       results.googleButtonShown = !$("googleBox").hidden;
       let opened = null; w.open = u => { opened = u; return null; };
       $("googleBtn").click(); await sleep(300);
-      const gv = JSON.parse(localStorage.getItem("nma.gv") || '""');
+      const gv = LS("nma.gv") || "";
       results.googleStartUrl = !!opened && /\/api\/auth\/google\/start\?challenge=[A-Za-z0-9_-]{43}$/.test(opened) && gv.length === 43;
       results.verifierNotInUrl = !!opened && opened.indexOf(gv) < 0;
       w.dispatchEvent(new w.CustomEvent("nma:deeplink", { detail: "nmaai://auth?error=denied" })); await sleep(300);
@@ -125,26 +174,37 @@ f.onload = async () => {
       $("googleBtn").click(); await sleep(300);
       w.dispatchEvent(new w.CustomEvent("nma:deeplink", { detail: "nmaai://auth?code=ABCDEFGHIJKLMNOPQRSTUVWX" }));
       await until(() => $("auth").hidden, 3000);
-      results.googleLoggedIn = $("auth").hidden && $("sbName").textContent === "سارة" && JSON.parse(localStorage.getItem("nma.token")) === "tok-g@x.com" && JSON.parse(localStorage.getItem("nma.gv") || '""') === "";
-      // الاسم وحذف حساب Google بلا كلمة مرور
+      results.googleLoggedIn = $("auth").hidden && $("sbName").textContent === "سارة" && LS("nma.session").google === true && (LS("nma.gv") || "") === "";
+      // حساب Google: لا تغيير كلمة مرور ولا كلمة مرور للحذف
       $("openSettingsSb").click(); await sleep(300);
-      results.googleAccount = !$("accountSec").hidden && $("nameEdit").value === "سارة";
-      $("nameEdit").value = "سارة محمد"; $("nameSave").click(); await sleep(400);
-      results.nameSaved = $("sbName").textContent === "سارة محمد" && /تم الحفظ/.test($("nameStatus").textContent);
+      results.googleAccount = !$("accountSec").hidden && $("nameEdit").value === "سارة" && $("changePw").hidden;
       $("deleteAcc").click();
       results.noPasswordForGoogle = $("delPass").hidden;
-      $("delGo").click(); await sleep(500);
-      results.googleDeleted = !$("auth").hidden && !JSON.parse(localStorage.getItem("nma.token") || '""');
-      results.afterDeleteSignup = $("authTitle").textContent.indexOf("أنشئ") >= 0; $("aSwitch").click();
-      fill("", "ali@x.com", "pass-1234"); await submit(); await until(() => $("auth").hidden, 3000);
-      // انتهاء الجلسة أثناء المحادثة
-      localStorage.setItem("nma.token", JSON.stringify("expired")); 
-      w.location.reload(); // إعادة تحميل: الرمز منتهٍ -> /auth/me يرفض -> تظهر الشاشة
+      $("delGo").click(); await sleep(700);
+      results.googleDeleted = !$("auth").hidden && !LS("nma.session");
+      results.afterDeleteSignup = $("authTitle").textContent.indexOf("أنشئ") >= 0;
+      // انتهاء الجلسة: رمز التجديد مرفوض -> شاشة الدخول
+      await hook("reset=1");
+      fill("لينا", "lina@x.com", "pass-1234"); await submit(); await until(() => !$("verifyPane").hidden, 3000);
+      await hook("verify=lina@x.com"); $("vCheck").click(); await until(() => $("auth").hidden, 3000);
+      const sn = LS("nma.session"); sn.exp = Date.now() - 1000; localStorage.setItem("nma.session", JSON.stringify(sn));
+      await hook("expire=1");
+      w.location.reload();
       await sleep(600);
       const d2 = f.contentDocument;
       await until(() => !d2.getElementById("auth").hidden && /انتهت جلستك/.test(d2.getElementById("aErr").textContent), 4000);
       results.expiredShowsLogin = !d2.getElementById("auth").hidden && /انتهت جلستك/.test(d2.getElementById("aErr").textContent);
+      await hook("expire=0");
       await sleep(100);
+    }
+    if (S === "verify" || S === "reset") {
+      await until(() => !$("auth").hidden && !$("authBody").hidden, 4000);
+      if (S === "reset") { $("aForgot").click(); $("aEmail").value = "ali@x.com"; $("authForm").dispatchEvent(new w.Event("submit", { cancelable: true })); await sleep(500); results.okShown = !$("aOk").hidden; }
+      else {
+        $("aSwitch").click(); $("aName").value = "علي"; $("aEmail").value = "ali@x.com"; $("aPass").value = "pass-1234";
+        $("authForm").dispatchEvent(new w.Event("submit", { cancelable: true })); await until(() => !$("verifyPane").hidden, 3000);
+        results.verifyShown = !$("verifyPane").hidden;
+      }
     }
     if (S === "attach") {
       const cv = d.createElement("canvas"); cv.width = 2400; cv.height = 1800;

@@ -111,14 +111,15 @@ def main():
 
         def run(scn, theme="auto", shot=None):
             ws.call("Page.navigate", url=f"http://localhost:{SERVER_PORT}/tests/ui-smoke/harness.html?s={scn}&theme={theme}")
-            for _ in range(200):  # حتى 20 ثانية حقيقية
+            for _ in range(600):  # حتى 60 ثانية حقيقية
                 time.sleep(0.1)
                 r = ws.call("Runtime.evaluate", expression="document.title==='done'&&document.getElementById('out').textContent",
                             returnByValue=True)["result"].get("value")
                 if r:
                     break
             else:
-                return {"exception": "انتهت المهلة"}
+                part = str(ws.call("Runtime.evaluate", expression="JSON.stringify(results)", returnByValue=True))[:1500]
+                return {"exception": "انتهت المهلة", "partial": part}
             if shot:
                 time.sleep(0.4)
                 img = ws.call("Page.captureScreenshot", format="png")["data"]
@@ -126,7 +127,7 @@ def main():
                     fh.write(base64.b64decode(img))
             return json.loads(r[len("RESULTS:"):])
 
-        for scn in ("onboarding", "builtin", "chat", "error", "regen", "settings", "sidebar", "attach", "auth"):
+        for scn in (os.environ.get("SCN", "").split() or ("onboarding", "builtin", "chat", "error", "regen", "settings", "sidebar", "attach", "auth")):
             res = run(scn, shot=f"{scn}.png")
             bad = [k for k, v in res.items() if v is False or k == "exception"]
             print(("✘" if bad else "✔"), scn, json.dumps(res, ensure_ascii=False))

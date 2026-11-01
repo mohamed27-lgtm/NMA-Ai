@@ -22,30 +22,78 @@ const REPLY = [
   "English line: *works* in mixed text <b>not bold</b>.\n",
 ].join("");
 
-let lastBody = null, lastImg = null, authMode = false;
+let lastBody = null, lastImg = null, authMode = false, tokN = 0, expireAll = false;
+const users = new Map(), docs = new Map(), mails = [];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/api/_authmode") { authMode = url.searchParams.get("on") === "1"; res.writeHead(200); return res.end("ok"); }
-  if (url.pathname === "/api/health") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ ok: true, service: "mock", providers: 3, auth: authMode, google: authMode })); }
+  if (url.pathname === "/api/health") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ ok: true, service: "mock", providers: 3, auth: authMode, google: authMode, fb: authMode ? { apiKey: "test-key", projectId: "p" } : null })); }
   const bearer = (req.headers["authorization"] || "").replace(/^Bearer\s+/i, "");
   const J = (code, obj) => { res.writeHead(code, { "content-type": "application/json" }); return res.end(JSON.stringify(obj)); };
+  const body = async () => { let raw = ""; for await (const c of req) raw += c; try { return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; } };
+  const FBE = (code, m) => J(code, { error: { code, message: m } });
+  const userOf = tok => { const m = /^fb-(.+?)-\d+$/.exec(tok || ""); return m ? [...users.values()].find(u => u.uid === m[1]) : null; };
+  const tokFor = u => "fb-" + u.uid + "-" + (++tokN);
+  const sess = u => ({ idToken: tokFor(u), refreshToken: "rt-" + u.uid, expiresIn: "3600", localId: u.uid, email: u.email, displayName: u.name });
+  // اختبار: هوك للتحكم بحالة Firebase الوهمية
+  if (url.pathname === "/api/_fb") {
+    const q = url.searchParams;
+    if (q.get("verify")) { const u = users.get(q.get("verify")); if (u) u.verified = true; }
+    if (q.get("reset")) { users.clear(); docs.clear(); mails.length = 0; }
+    if (q.get("expire")) expireAll = q.get("expire") === "1";
+    if (q.get("seed")) { const [uid, id, title, updated, text] = q.get("seed").split("|"); if (!docs.has(uid)) docs.set(uid, new Map()); docs.get(uid).set(id, { title: { stringValue: title }, updated: { integerValue: updated }, data: { stringValue: JSON.stringify([{ role: "user", content: text }, { role: "assistant", content: "رد " + text }]) } }); }
+    if (q.get("unseed")) { const [uid, id] = q.get("unseed").split("|"); docs.get(uid) && docs.get(uid).delete(id); }
+    return J(200, { mails, users: [...users.values()].map(u => ({ email: u.email, uid: u.uid, verified: u.verified })), docs: Object.fromEntries([...docs].map(([k, v]) => [k, Object.fromEntries([...v].map(([id, f]) => [id, { title: f.title.stringValue, updated: f.updated.integerValue, data: f.data.stringValue }]))])) });
+  }
+  if (url.pathname.startsWith("/fbmock/identity/")) {
+    const act = url.pathname.slice(17), b = await body();
+    if (act === "signUp") {
+      if (users.has(b.email)) return FBE(400, "EMAIL_EXISTS");
+      const u = { uid: "u" + (users.size + 1) + Math.abs([...b.email].reduce((h, c) => h * 31 + c.charCodeAt(0) | 0, 7)), email: b.email, password: b.password, name: "", verified: false };
+      users.set(b.email, u); return J(200, sess(u));
+    }
+    if (act === "signInWithPassword") { const u = users.get(b.email); return !u || u.password !== b.password ? FBE(400, "INVALID_LOGIN_CREDENTIALS") : J(200, sess(u)); }
+    const u = act === "sendOobCode" && b.requestType === "PASSWORD_RESET" ? users.get(b.email) || { email: b.email } : userOf(b.idToken);
+    if (act === "sendOobCode") { if (b.requestType === "PASSWORD_RESET") { mails.push({ type: "reset", email: b.email }); return u.uid ? J(200, { email: b.email }) : FBE(400, "EMAIL_NOT_FOUND"); } if (!u) return FBE(400, "INVALID_ID_TOKEN"); mails.push({ type: "verify", email: u.email }); return J(200, { email: u.email }); }
+    if (!u || expireAll) return FBE(400, "INVALID_ID_TOKEN");
+    if (act === "lookup") return J(200, { users: [{ localId: u.uid, email: u.email, displayName: u.name, emailVerified: u.verified, providerUserInfo: u.google ? [{ providerId: "google.com" }] : [] }] });
+    if (act === "update") { if (b.displayName != null) u.name = b.displayName; return J(200, { displayName: u.name }); }
+    if (act === "delete") { users.delete(u.email); docs.delete(u.uid); return J(200, {}); }
+    return FBE(404, "NOT_FOUND");
+  }
+  if (url.pathname === "/fbmock/secure") {
+    const raw = await new Promise(r => { let x = ""; req.on("data", c => x += c); req.on("end", () => r(x)); });
+    const rt = new URLSearchParams(raw).get("refresh_token") || "", u = [...users.values()].find(x => "rt-" + x.uid === rt);
+    return !u || expireAll ? FBE(400, "INVALID_REFRESH_TOKEN") : J(200, { id_token: tokFor(u), refresh_token: rt, expires_in: "3600", user_id: u.uid });
+  }
+  if (url.pathname.startsWith("/fbmock/fs/")) {
+    const m = /^\/fbmock\/fs\/users\/([^/]+)\/chats(?:\/(.+))?$/.exec(url.pathname);
+    const u = userOf(bearer);
+    if (!m || !u || u.uid !== decodeURIComponent(m[1])) return FBE(403, "PERMISSION_DENIED");
+    const col = docs.get(u.uid) || docs.set(u.uid, new Map()).get(u.uid), nameOf = id => "projects/p/databases/(default)/documents/users/" + u.uid + "/chats/" + id;
+    if (!m[2] && req.method === "GET") return J(200, { documents: [...col].map(([id, f]) => ({ name: nameOf(id), fields: f })) });
+    const id = decodeURIComponent(m[2] || "");
+    if (req.method === "PATCH") { const b = await body(); col.set(id, b.fields); return J(200, { name: nameOf(id), fields: b.fields }); }
+    if (req.method === "DELETE") { if (!col.has(id)) return FBE(404, "NOT_FOUND"); col.delete(id); return J(200, {}); }
+    return FBE(405, "no");
+  }
   if (url.pathname.startsWith("/api/auth/")) {
-    let raw = ""; for await (const c of req) raw += c;
-    const b = raw ? JSON.parse(raw) : {}, act = url.pathname.slice(10);
-    const mkUser = email => ({ id: "u-" + email, email, name: b.name || "علي أحمد" });
-    if (act === "signup") return b.email === "taken@x.com" ? J(409, { error: { message: "هذا البريد مسجّل مسبقًا. سجّل الدخول." } }) : J(201, { token: "tok-" + b.email, user: mkUser(b.email) });
-    if (act === "login") return b.password === "wrong-pass" ? J(401, { error: { message: "البريد أو كلمة المرور غير صحيحة." } }) : J(200, { token: "tok-" + b.email, user: mkUser(b.email) });
-    if (act === "google/exchange") return b.code && b.verifier && b.verifier.length === 43 ? J(200, { token: "tok-g@x.com", user: { id: "u-g@x.com", email: "g@x.com", name: "سارة", google: true } }) : J(401, { error: { message: "انتهت صلاحية رمز الدخول. حاول مرة أخرى." } });
-    if (act === "profile") return bearer.startsWith("tok-") ? J(200, { user: { id: "u-" + bearer.slice(4), email: bearer.slice(4), name: b.name, google: bearer === "tok-g@x.com" } }) : J(401, { error: { message: "انتهت الجلسة" } });
-    if (act === "me" && bearer === "tok-g@x.com") return J(200, { user: { id: "u-g@x.com", email: "g@x.com", name: "سارة", google: true } });
-    if (act === "me") return bearer.startsWith("tok-") ? J(200, { user: { id: "u-" + bearer.slice(4), email: bearer.slice(4), name: "علي أحمد" } }) : J(401, { error: { message: "انتهت الجلسة" } });
-    if (act === "delete") return !bearer.startsWith("tok-") ? J(401, { error: { message: "انتهت الجلسة" } }) : (b.password === "pass-1234" || (b.confirm === true && bearer === "tok-g@x.com")) ? J(200, { ok: true }) : J(403, { error: { message: "كلمة المرور غير صحيحة." } });
+    const b = await body(), act = url.pathname.slice(10);
+    if (act === "google/exchange") {
+      if (!(b.code && b.verifier && b.verifier.length === 43)) return J(401, { error: { message: "انتهت صلاحية رمز الدخول. حاول مرة أخرى." } });
+      let u = users.get("g@x.com"); if (!u) { u = { uid: "ugoogle", email: "g@x.com", name: "سارة", verified: true, google: true, password: "" }; users.set("g@x.com", u); }
+      return J(200, { idToken: tokFor(u), refreshToken: "rt-" + u.uid, expiresIn: "3600", uid: u.uid, email: u.email, name: u.name, emailVerified: true });
+    }
     return J(404, { error: { message: "no" } });
   }
   const protectedPath = /^\/api\/v1\/(chat\/completions|images\/generations|audio\/transcriptions)$/.test(url.pathname);
-  if (authMode && protectedPath && !bearer.startsWith("tok-")) return J(401, { error: { message: "سجّل الدخول للمتابعة." } });
+  if (authMode && protectedPath) {
+    const u = userOf(bearer);
+    if (!u || expireAll) return J(401, { error: { message: "سجّل الدخول للمتابعة." } });
+    if (!u.verified) return J(403, { error: { message: "فعّل بريدك الإلكتروني أولًا للمتابعة." } });
+  }
   if (url.pathname === "/api/v1/models") {
     res.writeHead(200, { "content-type": "application/json" });
     return res.end(JSON.stringify({ data: [{ id: "mock-model" }, { id: "mock-big" }, { id: "whisper-x" }] }));
@@ -73,6 +121,13 @@ http.createServer(async (req, res) => {
       await sleep(8);
     }
     return res.end("data: [DONE]\n\n");
+  }
+  if (url.pathname === "/www/index.html") {
+    const inject = `<script>(function(){var f=window.fetch;window.fetch=function(u,o){var s=String(u);
+s=s.replace(/^https:\\/\\/identitytoolkit\\.googleapis\\.com\\/v1\\/accounts:/,"/fbmock/identity/").replace(/^https:\\/\\/securetoken\\.googleapis\\.com\\/v1\\/token/,"/fbmock/secure").replace(/^https:\\/\\/firestore\\.googleapis\\.com\\/v1\\/projects\\/[^/]+\\/databases\\/\\(default\\)\\/documents\\//,"/fbmock/fs/");
+return f.call(this,s,o)}})()</script>`;
+    const html = fs.readFileSync(path.join(ROOT, "www", "index.html"), "utf8").replace("<script src=\"config.js\">", inject + "<script src=\"config.js\">");
+    res.writeHead(200, { "content-type": TYPES[".html"] }); return res.end(html);
   }
   let p = path.normalize(path.join(ROOT, decodeURIComponent(url.pathname)));
   if (!p.startsWith(ROOT) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) { res.writeHead(404); return res.end("not found"); }

@@ -68,6 +68,7 @@
       msg = (j && j.error && (j.error.message || (typeof j.error === "string" ? j.error : ""))) || "";
     } catch (e) { /* ليس JSON */ }
     var s = res.status;
+    if (cfg && cfg.provider === "nma" && s === 403 && /فعّل بريدك/.test(msg)) return new ApiError("verify", msg, s);
     if (cfg && cfg.provider === "nma" && s === 401) return new ApiError("session", "انتهت جلستك. سجّل الدخول من جديد.", s);
     if (cfg && cfg.provider === "nma" && s !== 429 && s < 500 && msg) return new ApiError(s === 413 ? "bad" : "bad", msg, s);
     if (s === 401 || s === 403 || (s === 400 && /api key|api_key|invalid key/i.test(msg)))
@@ -250,19 +251,18 @@
   }
 
   /* ---------- حسابات الخدمة المدمجة ---------- */
-  var ACCOUNT_PATH = { signup: "/auth/signup", login: "/auth/login", me: "/auth/me", remove: "/auth/delete", profile: "/auth/profile", googleExchange: "/auth/google/exchange" };
+  var ACCOUNT_PATH = { googleExchange: "/auth/google/exchange" };
   async function account(cfg, action, body, token) {
     var base = (cfg.baseUrl || "").replace(/\/+$/, "");
     if (!base) throw new ApiError("bad", "الخدمة المدمجة غير مفعّلة في هذه النسخة.");
-    var opt = { method: action === "me" ? "GET" : "POST", headers: {} };
-    if (action !== "me") { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body || {}); }
+    var opt = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) };
     if (token) opt.headers["Authorization"] = "Bearer " + token;
     var res;
     try { res = await fetch(base + ACCOUNT_PATH[action], opt); } catch (e) { throw wrapNetwork(e); }
     var j = null; try { j = await res.json(); } catch (e) { /* ليس JSON */ }
     if (!res.ok) {
       var msg = (j && j.error && j.error.message) || (res.status >= 500 ? "خطأ مؤقت في الخادم. حاول بعد قليل." : "تعذّر إتمام الطلب.");
-      throw new ApiError(res.status === 401 && (action === "me" || action === "profile" || action === "remove") ? "session" : res.status === 429 ? "rate" : res.status >= 500 ? "server" : "bad", msg, res.status);
+      throw new ApiError(res.status === 429 ? "rate" : res.status >= 500 ? "server" : "bad", msg, res.status);
     }
     return j || {};
   }
