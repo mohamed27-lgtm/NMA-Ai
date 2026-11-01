@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%;display:block}#out{display:none}</style></head>
+<body><iframe id="f"></iframe><pre id="out"></pre>
+<script>
+// يشغّل سيناريو واجهة داخل iframe ويكتب النتائج في #out. السيناريو من ?s=
+const S = new URLSearchParams(location.search).get("s") || "chat";
+const THEME = new URLSearchParams(location.search).get("theme") || "auto";
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const results = {};
+const ready = { provider: "custom", theme: THEME, temp: 0.7, system: "x",
+  p: { custom: { key: "", model: "mock-model", baseUrl: location.origin + "/api/v1", models: ["mock-model", "mock-big"] } } };
+
+localStorage.clear();
+if (S !== "onboarding") localStorage.setItem("nma.settings", JSON.stringify(ready));
+else localStorage.setItem("nma.settings", JSON.stringify({ theme: THEME }));
+
+const f = document.getElementById("f");
+f.src = "/www/index.html";
+f.onload = async () => {
+  const d = f.contentDocument, w = f.contentWindow;
+  const $ = id => d.getElementById(id);
+  async function until(fn, ms = 6000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await sleep(30); } return false; }
+  async function ask(text) {
+    $("input").value = text; $("input").dispatchEvent(new w.Event("input"));
+    $("send").click();
+    await until(() => $("send").classList.contains("stop"), 1500);
+    await until(() => !$("send").classList.contains("stop"), 8000);
+    await sleep(60);
+  }
+  try {
+    if (S === "chat" || S === "error" || S === "regen") {
+      await ask("اشرح لي الذكاء الاصطناعي");
+      const b = d.querySelector(".msg.bot .bubble");
+      results.heading = !!b.querySelector("h2");
+      results.strong = !!b.querySelector("strong");
+      results.inlineCode = !!b.querySelector("p code");
+      results.link = !!b.querySelector('a[target="_blank"]');
+      results.listUl = !!b.querySelector("ul li");
+      results.listOl = !!b.querySelector("ol li");
+      results.table = b.querySelectorAll("table tr").length === 3;
+      results.quote = !!b.querySelector("blockquote");
+      results.codeBlock = !!b.querySelector("pre code") && /print\("hi"\)/.test(b.querySelector("pre code").textContent);
+      results.rawHtmlEscaped = !b.querySelector("b") && /<b>not bold<\/b>/.test(b.textContent);
+      results.titleSet = $("title").textContent.indexOf("اشرح") === 0;
+      results.sidebarListed = d.querySelectorAll(".chat-item").length === 1;
+      results.actionsShown = !!d.querySelector('[data-act="copy"]') && !!d.querySelector('[data-act="regen"]');
+      const saved = JSON.parse(localStorage.getItem("nma.chats"));
+      results.persisted = saved.length === 1 && saved[0].messages.length === 2 && saved[0].messages[1].content.length > 100;
+    }
+    if (S === "error") {
+      await ask("سبب خطأ من فضلك");
+      const e = d.querySelector(".errbox");
+      results.errorShown = !!e && /الحد المجاني/.test(e.textContent);
+      results.sendRestored = !$("send").classList.contains("stop");
+    }
+    if (S === "regen") {
+      const before = d.querySelectorAll(".msg").length;
+      d.querySelector('[data-act="regen"]').click();
+      await until(() => $("send").classList.contains("stop"), 1500);
+      await until(() => !$("send").classList.contains("stop"), 8000);
+      results.regenKeepsCount = d.querySelectorAll(".msg").length === before;
+    }
+    if (S === "onboarding") {
+      results.setupCard = !!d.querySelector(".setup");
+      results.hint = $("hint").textContent;
+    }
+    if (S === "settings") {
+      $("openSettings").click(); await sleep(300);
+      results.sheetOpen = $("settings").classList.contains("open");
+      $("connect").click();
+      await until(() => /تم الاتصال/.test($("connectStatus").textContent), 3000);
+      results.connectOk = /وجدت 2 نموذج/.test($("connectStatus").textContent);   // whisper-x مُستبعد
+      results.modelFilled = $("model").value === "mock-model";
+      await sleep(200);
+    }
+    if (S === "sidebar") {
+      await ask("اشرح لي الذكاء الاصطناعي");
+      $("menuBtn").click(); await sleep(400);
+      results.sidebarOpen = $("sidebar").classList.contains("open");
+    }
+  } catch (e) { results.exception = String(e && e.stack || e); }
+  document.getElementById("out").textContent = "RESULTS:" + JSON.stringify(results);
+  document.title = "done";
+};
+</script></body></html>

@@ -1,0 +1,213 @@
+/* طبقة الاتصال بمزوّدي النماذج: Gemini + أي خادم متوافق مع OpenAI (Groq, OpenRouter, Ollama...).
+   تعمل في المتصفح/أندرويد وفي Node (للاختبار). لا تعتمد على أي مكتبة خارجية. */
+(function (root) {
+  "use strict";
+
+  var PROVIDERS = {
+    gemini: {
+      id: "gemini", name: "Google Gemini", kind: "gemini",
+      base: "https://generativelanguage.googleapis.com/v1beta",
+      keyUrl: "https://aistudio.google.com/apikey",
+      note: "مجاني بدون بطاقة بنكية. أسرع بداية."
+    },
+    groq: {
+      id: "groq", name: "Groq", kind: "openai",
+      base: "https://api.groq.com/openai/v1",
+      keyUrl: "https://console.groq.com/keys",
+      note: "مجاني، وسريع جدًا."
+    },
+    openrouter: {
+      id: "openrouter", name: "OpenRouter", kind: "openai",
+      base: "https://openrouter.ai/api/v1",
+      keyUrl: "https://openrouter.ai/keys",
+      note: "نماذج مجانية متعددة (الوسم :free)."
+    },
+    custom: {
+      id: "custom", name: "خادم مخصص (Ollama / LM Studio / OpenAI)", kind: "openai",
+      base: "", keyUrl: "",
+      note: "أي عنوان متوافق مع OpenAI، مثل http://192.168.1.5:11434/v1"
+    }
+  };
+
+  function ApiError(kind, message, status) {
+    this.name = "ApiError"; this.kind = kind; this.message = message; this.status = status || 0;
+  }
+  ApiError.prototype = Object.create(Error.prototype);
+
+  function baseOf(cfg) {
+    var p = PROVIDERS[cfg.provider];
+    if (!p) throw new ApiError("bad", "مزوّد غير معروف.");
+    var b = (cfg.provider === "custom" ? (cfg.baseUrl || "") : p.base).trim().replace(/\/+$/, "");
+    if (!b) throw new ApiError("bad", "أدخل عنوان الخادم في الإعدادات.");
+    return b;
+  }
+
+  function needKey(cfg) {
+    if (cfg.provider === "custom") return; // Ollama وغيره لا يحتاج مفتاحًا
+    if (!cfg.apiKey || !cfg.apiKey.trim()) throw new ApiError("auth", "أضف مفتاح API من الإعدادات أولًا.");
+  }
+
+  function headers(cfg, json) {
+    var h = {};
+    if (json) h["Content-Type"] = "application/json";
+    var key = (cfg.apiKey || "").trim();
+    if (PROVIDERS[cfg.provider].kind === "gemini") h["x-goog-api-key"] = key;
+    else if (key) h["Authorization"] = "Bearer " + key;
+    return h;
+  }
+
+  async function failFromResponse(res) {
+    var msg = "";
+    try {
+      var j = await res.json();
+      msg = (j && j.error && (j.error.message || (typeof j.error === "string" ? j.error : ""))) || "";
+    } catch (e) { /* ليس JSON */ }
+    var s = res.status;
+    if (s === 401 || s === 403 || (s === 400 && /api key|api_key|invalid key/i.test(msg)))
+      return new ApiError("auth", "المفتاح غير صالح أو لا يملك الصلاحية. تحقق منه في الإعدادات.", s);
+    if (s === 402) return new ApiError("quota", "رصيد الحساب غير كافٍ لهذا النموذج. جرّب نموذجًا مجانيًا.", s);
+    if (s === 404) return new ApiError("model", "النموذج غير موجود أو غير متاح لحسابك. اختر نموذجًا آخر من الإعدادات.", s);
+    if (s === 429) return new ApiError("rate", "تجاوزت الحد المجاني المؤقت. انتظر قليلًا أو بدّل النموذج.", s);
+    if (s >= 500) return new ApiError("server", "خطأ مؤقت في خادم المزوّد. حاول بعد قليل.", s);
+    return new ApiError("bad", msg ? "رفض المزوّد الطلب: " + msg : "فشل الطلب (" + s + ").", s);
+  }
+
+  function wrapNetwork(e) {
+    if (e && (e.name === "AbortError" || e.kind)) return e;
+    return new ApiError("network", "تعذّر الاتصال بالخادم. تحقق من الإنترنت أو من عنوان الخادم.");
+  }
+
+  /* ---------- قوائم النماذج ---------- */
+  var HIDE = /embed|tts|whisper|orpheus|guard|safeguard|image|imagen|veo|lyria|live|transcri|audio|moderation|aqa/i;
+
+  async function listModels(cfg, signal) {
+    needKey(cfg);
+    var base = baseOf(cfg), p = PROVIDERS[cfg.provider], out = [];
+    try {
+      if (p.kind === "gemini") {
+        var res = await fetch(base + "/models?pageSize=200", { headers: headers(cfg), signal: signal });
+        if (!res.ok) throw await failFromResponse(res);
+        var j = await res.json();
+        (j.models || []).forEach(function (m) {
+          var id = String(m.name || "").replace(/^models\//, "");
+          var ok = (m.supportedGenerationMethods || []).indexOf("generateContent") >= 0;
+          if (ok && /^(gemini|gemma)/i.test(id) && !HIDE.test(id)) out.push({ id: id, label: m.displayName || id });
+        });
+        out.sort(function (a, b) { return b.id.localeCompare(a.id, "en", { numeric: true }); });
+      } else {
+        var r2 = await fetch(base + "/models", { headers: headers(cfg), signal: signal });
+        if (!r2.ok) throw await failFromResponse(r2);
+        var j2 = await r2.json();
+        (j2.data || j2.models || []).forEach(function (m) {
+          var id = m.id || m.name; if (!id) return;
+          if (cfg.provider === "openrouter" && !/:free$/.test(id)) return;
+          if (HIDE.test(id)) return;
+          out.push({ id: id, label: id });
+        });
+        out.sort(function (a, b) { return a.id.localeCompare(b.id, "en", { numeric: true }); });
+      }
+    } catch (e) { throw wrapNetwork(e); }
+    if (!out.length) throw new ApiError("model", "لم أجد نماذج صالحة للمحادثة في هذا الحساب.");
+    return out;
+  }
+
+  // اختيار افتراضي معقول من القائمة
+  function pickDefault(provider, models) {
+    var ids = models.map(function (m) { return m.id; });
+    var pref = {
+      gemini: [/flash(?!.*lite)/i, /flash/i],
+      groq: [/gpt-oss-120b/i, /llama.*70b/i, /gpt-oss/i],
+      openrouter: [/nemotron.*ultra|inkling|minimax|gemma.*31b/i],
+      custom: []
+    }[provider] || [];
+    for (var i = 0; i < pref.length; i++) for (var k = 0; k < ids.length; k++) if (pref[i].test(ids[k])) return ids[k];
+    return ids[0];
+  }
+
+  /* ---------- قراءة SSE ---------- */
+  async function readSSE(res, onData, signal) {
+    if (!res.body || !res.body.getReader) {           // احتياط: متصفح بلا بث
+      var t = await res.text(); t.split(/\r?\n\r?\n/).forEach(function (ev) { handleEvent(ev, onData); }); return;
+    }
+    var reader = res.body.getReader(), dec = new TextDecoder("utf-8"), buf = "";
+    while (true) {
+      var chunk = await reader.read();
+      if (chunk.done) break;
+      buf += dec.decode(chunk.value, { stream: true });
+      var parts = buf.split(/\r?\n\r?\n/);
+      buf = parts.pop();
+      for (var i = 0; i < parts.length; i++) if (handleEvent(parts[i], onData) === "stop") { try { reader.cancel(); } catch (e) {} return; }
+    }
+    buf += dec.decode();
+    if (buf.trim()) handleEvent(buf, onData);
+  }
+
+  function handleEvent(ev, onData) {
+    var data = [];
+    ev.split(/\r?\n/).forEach(function (line) {
+      if (line.indexOf("data:") === 0) data.push(line.slice(5).replace(/^ /, ""));
+    });
+    if (!data.length) return;
+    var s = data.join("\n").trim();
+    if (!s) return;
+    if (s === "[DONE]") return "stop";
+    var obj; try { obj = JSON.parse(s); } catch (e) { return; }
+    onData(obj);
+  }
+
+  /* ---------- المحادثة ---------- */
+  async function streamChat(cfg, req) {
+    needKey(cfg);
+    if (!cfg.model) throw new ApiError("model", "اختر نموذجًا من الإعدادات أولًا.");
+    var base = baseOf(cfg), p = PROVIDERS[cfg.provider];
+    var temp = typeof req.temperature === "number" ? req.temperature : 0.7;
+    var url, body;
+    if (p.kind === "gemini") {
+      url = base + "/models/" + encodeURIComponent(cfg.model) + ":streamGenerateContent?alt=sse";
+      body = {
+        contents: req.messages.map(function (m) { return { role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }; }),
+        generationConfig: { temperature: temp }
+      };
+      if (req.system) body.systemInstruction = { parts: [{ text: req.system }] };
+    } else {
+      url = base + "/chat/completions";
+      var msgs = req.system ? [{ role: "system", content: req.system }] : [];
+      body = {
+        model: cfg.model, stream: true, temperature: temp,
+        messages: msgs.concat(req.messages.map(function (m) { return { role: m.role, content: m.content }; }))
+      };
+    }
+
+    var got = false, blocked = "";
+    function emit(t) { if (t) { got = true; req.onToken(t); } }
+
+    try {
+      var res = await fetch(url, { method: "POST", headers: headers(cfg, true), body: JSON.stringify(body), signal: req.signal });
+      if (!res.ok) throw await failFromResponse(res);
+      await readSSE(res, function (o) {
+        if (o.error) {
+          var em = typeof o.error === "string" ? o.error : (o.error.message || "");
+          throw new ApiError("server", em ? "انقطع الرد: " + em : "انقطع الرد من المزوّد.");
+        }
+        if (p.kind === "gemini") {
+          if (o.promptFeedback && o.promptFeedback.blockReason) blocked = o.promptFeedback.blockReason;
+          var c = o.candidates && o.candidates[0];
+          if (c && c.content && c.content.parts) c.content.parts.forEach(function (part) { if (!part.thought) emit(part.text); });
+          if (c && c.finishReason === "SAFETY" && !got) blocked = "SAFETY";
+        } else {
+          var ch = o.choices && o.choices[0];
+          if (ch && ch.delta) emit(ch.delta.content);
+        }
+      }, req.signal);
+    } catch (e) { throw wrapNetwork(e); }
+
+    if (!got) {
+      if (blocked) throw new ApiError("blocked", "حجب المزوّد هذا الطلب لأسباب تتعلق بالسلامة. جرّب صياغة أخرى.");
+      throw new ApiError("empty", "لم يرجع النموذج أي رد. جرّب نموذجًا آخر.");
+    }
+  }
+
+  var api = { PROVIDERS: PROVIDERS, ApiError: ApiError, listModels: listModels, streamChat: streamChat, pickDefault: pickDefault };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.NMAProviders = api;
+})(typeof window !== "undefined" ? window : globalThis);

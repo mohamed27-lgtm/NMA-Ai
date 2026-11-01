@@ -2,7 +2,11 @@
   "appId": "com.nma.ai",
   "appName": "NMA-Ai",
   "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
   "android": {
-    "allowMixedContent": false
+    "allowMixedContent": true
   }
 }
