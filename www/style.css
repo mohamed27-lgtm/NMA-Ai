@@ -275,3 +275,24 @@ button.row:hover{background:var(--side)}
 .addmenu button .i{color:var(--brand);width:20px;height:20px}
 .chat-item .del .i{width:14px;height:14px}
 .msg .actions button .i{width:15px;height:15px;margin-inline-end:4px}
+
+/* ---- شريط التسجيل الصوتي ---- */
+.box.recording{border-color:color-mix(in srgb,var(--brand) 45%,var(--line));box-shadow:0 2px 22px color-mix(in srgb,var(--brand) 18%,transparent)}
+.box.recording>#input,.box.recording>.tray,.box.recording>.tools{display:none}
+.recbar{display:flex;align-items:center;gap:10px;min-height:64px;padding:0 2px;animation:recIn .22s ease}
+.rb{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;flex:none;transition:transform .12s,filter .15s}
+.rb .i{width:21px;height:21px;stroke-width:2.1}
+.rb:active{transform:scale(.92)}
+.rb.cancel{background:var(--side);color:var(--muted);border:1px solid var(--line)}
+.rb.done{background:var(--grad);color:#fff}
+.rb:disabled{opacity:.45}
+.recwave{flex:1;min-width:0;height:44px}
+.recwave canvas{width:100%;height:100%;display:block}
+.rectime{font-variant-numeric:tabular-nums;font-weight:600;font-size:14px;direction:ltr;display:flex;align-items:center;gap:7px;min-width:52px;justify-content:flex-end}
+.rectime::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--danger);animation:pulse 1s infinite}
+.rectime.warn{color:var(--danger)}
+.recbusy{flex:1;display:flex;align-items:center;gap:10px;color:var(--muted);font-size:14px;min-width:0}
+.recbusy .spin{width:18px;height:18px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--brand);animation:spin .8s linear infinite;flex:none}
+.recbar.busy .rectime{display:none}
+@keyframes recIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.recbar{animation:none}.rectime::before{animation:none}}

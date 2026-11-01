@@ -460,42 +460,104 @@
   }
   $("voiceBtn").onclick = function () { setAutoSpeak(!settings.autoSpeak); };
 
-  /* ---------- الإملاء الصوتي ---------- */
+  /* ---------- الإملاء الصوتي (شريط تسجيل بموجة حيّة) ---------- */
   var rec = null, recChunks = [], recTimer = 0;
-  var micBtn = $("mic");
+  var micBtn = $("mic"), recBar = $("recBar"), recBox = recBar.parentNode;
   micBtn.innerHTML = ICON.mic;
+  var MAX_REC_MS = 60000, MIN_REC_MS = 700;
   function micSupported() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); }
   function updateMic() { micBtn.hidden = !(workerUrl() && micSupported()); }
-  function micReset() { clearTimeout(recTimer); micBtn.classList.remove("rec", "wait"); rec = null; }
+  function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* لا شيء */ } }
+  function fmtTime(ms) { var t = Math.floor(ms / 1000); return Math.floor(t / 60) + ":" + ("0" + (t % 60)).slice(-2); }
+
+  // الموجة: أعمدة تتحرك من اليمين إلى اليسار حسب شدة الصوت الحقيقية (AnalyserNode)، وبحركة بديلة إن لم يتوفر
+  var viz = { raf: 0, ctx: null, an: null, buf: null, bars: [], last: 0, t0: 0, cv: null, c2: null, w: 0, h: 0, color: "#4f6df5" };
+  function vizSetup(stream) {
+    viz.cv = $("recWave"); viz.c2 = viz.cv.getContext("2d");
+    var dpr = window.devicePixelRatio || 1, box = $("recWaveBox");
+    viz.w = Math.max(60, box.clientWidth || 160); viz.h = box.clientHeight || 44;
+    viz.cv.width = Math.round(viz.w * dpr); viz.cv.height = Math.round(viz.h * dpr); viz.c2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    viz.color = (getComputedStyle(document.documentElement).getPropertyValue("--brand") || "#4f6df5").trim();
+    viz.bars = []; viz.last = 0;
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) { viz.ctx = new AC(); var src = viz.ctx.createMediaStreamSource(stream); viz.an = viz.ctx.createAnalyser(); viz.an.fftSize = 512; viz.an.smoothingTimeConstant = 0.6; src.connect(viz.an); viz.buf = new Uint8Array(viz.an.fftSize); }
+    } catch (e) { viz.an = null; }
+  }
+  function vizLevel(now) {
+    if (viz.an) {
+      viz.an.getByteTimeDomainData(viz.buf); var sum = 0;
+      for (var i = 0; i < viz.buf.length; i++) { var v = (viz.buf[i] - 128) / 128; sum += v * v; }
+      return Math.min(1, Math.sqrt(sum / viz.buf.length) * 5);
+    }
+    return 0.25 + 0.2 * Math.abs(Math.sin(now / 230)) * Math.abs(Math.sin(now / 710 + 1));        // بديل متحرك
+  }
+  function vizFrame(now) {
+    if (!viz.c2) return;
+    if (now - viz.last > 55) { viz.bars.push(vizLevel(now)); viz.last = now; }
+    var gap = 4, bw = 3, n = Math.floor(viz.w / (bw + gap)), mid = viz.h / 2, c = viz.c2;
+    if (viz.bars.length > n) viz.bars.splice(0, viz.bars.length - n);
+    c.clearRect(0, 0, viz.w, viz.h); c.fillStyle = viz.color; c.lineCap = "round";
+    for (var k = 0; k < n; k++) {
+      var idx = viz.bars.length - 1 - k, lv = idx >= 0 ? viz.bars[idx] : 0;                // الأحدث عند الطرف الأيمن
+      var h = Math.max(3, lv * (viz.h - 6)), x = viz.w - (k + 1) * (bw + gap) + gap;
+      c.globalAlpha = idx >= 0 ? 0.35 + 0.65 * Math.min(1, lv * 1.6) : 0.18;
+      c.beginPath(); (c.roundRect ? c.roundRect(x, mid - h / 2, bw, h, 2) : c.rect(x, mid - h / 2, bw, h)); c.fill();
+    }
+    c.globalAlpha = 1;
+    var el = Date.now() - viz.t0, tm = $("recTime"); tm.textContent = fmtTime(el); tm.classList.toggle("warn", el > MAX_REC_MS - 10000);
+    viz.raf = requestAnimationFrame(vizFrame);
+  }
+  function vizStop() { cancelAnimationFrame(viz.raf); viz.raf = 0; viz.c2 = null; try { if (viz.ctx) viz.ctx.close(); } catch (e) { /* لا شيء */ } viz.ctx = null; viz.an = null; }
+
+  function showRecUI(on) {
+    recBar.hidden = !on; recBox.classList.toggle("recording", on);
+    recBar.classList.remove("busy"); $("recBusy").hidden = true; $("recWaveBox").hidden = false; $("recDone").disabled = false;
+    $("recTime").textContent = "0:00"; $("recTime").classList.remove("warn");
+    micBtn.classList.toggle("rec", on);
+  }
+  function micReset() { clearTimeout(recTimer); vizStop(); showRecUI(false); micBtn.classList.remove("wait"); rec = null; }
+  function endRecording(discard) { if (rec && rec.state === "recording") { rec._discard = !!discard; rec.stop(); } }
+
   async function toggleMic() {
-    if (busy || micBtn.classList.contains("wait")) return;
-    if (rec) { rec.stop(); return; }
+    if (busy || rec) return;
     stopSpeak();
     var stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
     catch (e) { toast("لا يوجد إذن للميكروفون. فعّله من إعدادات الهاتف للتطبيق."); return; }
     var type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].filter(function (t) { return MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t); })[0];
-    try { rec = type ? new MediaRecorder(stream, { mimeType: type }) : new MediaRecorder(stream); } catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); toast("المتصفح لا يدعم التسجيل الصوتي."); return; }
-    recChunks = [];
-    var r = rec;
+    var r;
+    try { r = type ? new MediaRecorder(stream, { mimeType: type }) : new MediaRecorder(stream); } catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); toast("المتصفح لا يدعم التسجيل الصوتي."); return; }
+    rec = r; recChunks = []; r._discard = false;
     r.ondataavailable = function (e) { if (e.data && e.data.size) recChunks.push(e.data); };
     r.onstop = async function () {
       stream.getTracks().forEach(function (t) { t.stop(); });
-      clearTimeout(recTimer); micBtn.classList.remove("rec"); micBtn.classList.add("wait");
+      clearTimeout(recTimer); vizStop();
+      var dur = Date.now() - viz.t0;
+      if (r._discard) { micReset(); return; }
+      if (dur < MIN_REC_MS) { micReset(); toast("التسجيل قصير جدًا. اضغط مطولًا أكثر وتحدّث."); return; }
+      // مرحلة التحويل: نُبقي الشريط مع مؤشر انتظار، ويمكن إلغاؤه
+      recBar.classList.add("busy"); $("recWaveBox").hidden = true; $("recBusy").hidden = false; $("recDone").disabled = true; micBtn.classList.add("wait"); buzz(12);
       var blob = new Blob(recChunks, { type: r.mimeType || type || "audio/webm" });
       try {
         await ensureFresh(); var text = await P.transcribe(cfg(), blob);
-        if (!text) toast("لم أسمع كلامًا واضحًا. حاول مرة أخرى.");
-        else { input.value = (input.value ? input.value + " " : "") + text; autosize(); input.focus(); }
+        if (r._discard) { micReset(); return; }
         micReset();
-        if (text && settings.autoSpeak) { await send(); return; }     // حوار صوتي: يُرسل كلامك تلقائيًا
-      } catch (e) { toast(e.message || "تعذّر تحويل الصوت إلى نص."); if (e && e.kind === "session") sessionExpired(); }
-      micReset();
+        if (!text) toast("لم أسمع كلامًا واضحًا. حاول مرة أخرى.");
+        else {
+          input.value = (input.value ? input.value + " " : "") + text; autosize(); input.focus();
+          if (settings.autoSpeak) { await send(); return; }          // حوار صوتي: يُرسل كلامك تلقائيًا
+        }
+      } catch (e) { if (!r._discard) { toast(e.message || "تعذّر تحويل الصوت إلى نص."); if (e && e.kind === "session") sessionExpired(); } micReset(); }
     };
-    r.start(); micBtn.classList.add("rec");
-    recTimer = setTimeout(function () { if (rec === r && r.state === "recording") r.stop(); }, 60000);   // حد أقصى دقيقة
+    showRecUI(true); viz.t0 = Date.now(); vizSetup(stream);
+    r.start(); buzz(15); viz.raf = requestAnimationFrame(vizFrame);
+    recTimer = setTimeout(function () { endRecording(false); }, MAX_REC_MS);     // حد أقصى دقيقة
   }
   micBtn.onclick = toggleMic;
+  $("recDone").onclick = function () { endRecording(false); };
+  $("recCancel").onclick = function () { if (!rec) return; if (rec.state === "recording") endRecording(true); else { rec._discard = true; micReset(); } };
+  document.addEventListener("visibilitychange", function () { if (document.hidden && rec && rec.state === "recording") endRecording(false); });
 
   /* ---------- توليد الصور ---------- */
   var drawMode = false;
