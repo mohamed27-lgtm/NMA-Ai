@@ -12,6 +12,7 @@
     send: '<svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
     stop: '<svg viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
     close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
     clip: '<svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-8"/></svg>'
   };
 
@@ -195,7 +196,7 @@
     }
     if (!busy && (m.content || m.error)) {
       var a = document.createElement("div"); a.className = "actions";
-      if (m.content) a.innerHTML = '<button data-act="copy">نسخ</button>';
+      if (m.content) a.innerHTML = '<button data-act="copy">نسخ</button>' + (window.speechSynthesis ? '<button data-act="speak">🔊 استماع</button>' : "");
       if (isLast) a.innerHTML += '<button data-act="regen">إعادة التوليد</button>';
       extra.appendChild(a);
     }
@@ -364,6 +365,61 @@
   $("attach").onclick = function () { if (!busy) $("file").click(); };
   $("file").onchange = function () { var fs = Array.prototype.slice.call(this.files); this.value = ""; addFiles(fs); };
 
+  /* ---------- قراءة الرد بصوت عالٍ ---------- */
+  var speakBtn = null;
+  function plainText(t) {
+    return cleanFakeImages(t).replace(/```[\s\S]*?(```|$)/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm, " ").replace(/[|*_`#>~]/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function stopSpeak() { try { window.speechSynthesis.cancel(); } catch (e) {} if (speakBtn) { speakBtn.textContent = "🔊 استماع"; speakBtn = null; } }
+  function toggleSpeak(text, btn) {
+    var wasThis = speakBtn === btn; stopSpeak(); if (wasThis) return;
+    var txt = plainText(text); if (!txt) return;
+    var ar = (txt.match(/[\u0600-\u06FF]/g) || []).length > txt.length / 4;
+    var chunks = txt.match(/[^.!؟?؛\n،,]{1,180}[.!؟?؛\n،,]?|\S+/g) || [txt];
+    speakBtn = btn; btn.textContent = "⏹ إيقاف";
+    chunks.forEach(function (c, i) {
+      var u = new SpeechSynthesisUtterance(c); u.lang = ar ? "ar-SA" : "en-US";
+      if (i === chunks.length - 1) u.onend = function () { if (speakBtn === btn) stopSpeak(); };
+      u.onerror = function () { if (speakBtn === btn) stopSpeak(); };
+      window.speechSynthesis.speak(u);
+    });
+  }
+
+  /* ---------- الإملاء الصوتي ---------- */
+  var rec = null, recChunks = [], recTimer = 0;
+  var micBtn = $("mic");
+  micBtn.innerHTML = ICON.mic;
+  function micSupported() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); }
+  function updateMic() { micBtn.hidden = !(settings.provider === "nma" && micSupported()); }
+  function micReset() { clearTimeout(recTimer); micBtn.classList.remove("rec", "wait"); rec = null; }
+  async function toggleMic() {
+    if (busy || micBtn.classList.contains("wait")) return;
+    if (rec) { rec.stop(); return; }
+    var stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e) { toast("لا يوجد إذن للميكروفون. فعّله من إعدادات الهاتف للتطبيق."); return; }
+    var type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].filter(function (t) { return MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t); })[0];
+    try { rec = type ? new MediaRecorder(stream, { mimeType: type }) : new MediaRecorder(stream); } catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); toast("المتصفح لا يدعم التسجيل الصوتي."); return; }
+    recChunks = [];
+    var r = rec;
+    r.ondataavailable = function (e) { if (e.data && e.data.size) recChunks.push(e.data); };
+    r.onstop = async function () {
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      clearTimeout(recTimer); micBtn.classList.remove("rec"); micBtn.classList.add("wait");
+      var blob = new Blob(recChunks, { type: r.mimeType || type || "audio/webm" });
+      try {
+        var text = await P.transcribe(cfg(), blob);
+        if (!text) toast("لم أسمع كلامًا واضحًا. حاول مرة أخرى.");
+        else { input.value = (input.value ? input.value + " " : "") + text; autosize(); input.focus(); }
+      } catch (e) { toast(e.message || "تعذّر تحويل الصوت إلى نص."); }
+      micReset();
+    };
+    r.start(); micBtn.classList.add("rec");
+    recTimer = setTimeout(function () { if (rec === r && r.state === "recording") r.stop(); }, 60000);   // حد أقصى دقيقة
+  }
+  micBtn.onclick = toggleMic;
+
   /* ---------- الأحداث ---------- */
   var input = $("input");
   function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 170) + "px"; }
@@ -382,6 +438,7 @@
     var act = e.target.closest("[data-act]"); if (!act || busy) return;
     var c = cur(), idx = +act.closest(".msg").dataset.idx;
     if (act.dataset.act === "copy") { copyText(c.messages[idx].content); act.textContent = "تم ✓"; setTimeout(function () { act.textContent = "نسخ"; }, 1300); }
+    else if (act.dataset.act === "speak") toggleSpeak(c.messages[idx].content, act);
     else if (act.dataset.act === "regen") { c.messages.splice(idx); saveChats(); generate(); }
   });
 
@@ -444,7 +501,7 @@
   $("saveSettings").onclick = function () {
     readForm(); settings.provider = sel.value;
     settings.system = $("system").value.trim() || DEFAULT_SYSTEM; settings.temp = Number($("temp").value); settings.theme = $("theme").value;
-    saveSettings(); applyTheme(); closeTop(); render();
+    saveSettings(); applyTheme(); closeTop(); render(); updateMic();
   };
   $("wipe").onclick = function () {
     if (!confirm("سيتم حذف كل المحادثات نهائيًا. متأكد؟")) return;
@@ -454,7 +511,7 @@
   /* ---------- بدء التشغيل ---------- */
   $("menuBtn").innerHTML = ICON.menu; $("newChat").innerHTML = ICON.plus; $("openSettings").innerHTML = ICON.gear;
   $("closeSettings").innerHTML = ICON.close; $("send").innerHTML = ICON.send;
-  applyTheme();
+  applyTheme(); updateMic();
   if (!cur()) currentId = null;
   render();
 })();

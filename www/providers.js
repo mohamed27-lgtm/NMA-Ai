@@ -223,7 +223,19 @@
     }
   }
 
-  var api = { PROVIDERS: PROVIDERS, ApiError: ApiError, listModels: listModels, streamChat: streamChat, pickDefault: pickDefault };
+  /* ---------- تحويل الصوت إلى نص (الخدمة المدمجة فقط) ---------- */
+  async function transcribe(cfg, blob, signal) {
+    if (cfg.provider !== "nma") throw new ApiError("bad", "الإملاء الصوتي متاح مع الخدمة المدمجة فقط.");
+    var base = baseOf(cfg), type = (blob.type || "audio/webm");
+    var res;
+    try { res = await fetch(base.replace(/\/v1$/, "") + "/v1/audio/transcriptions?lang=ar", { method: "POST", headers: { "Content-Type": type.split(";")[0] }, body: blob, signal: signal }); }
+    catch (e) { throw wrapNetwork(e); }
+    if (!res.ok) throw await failFromResponse(res);
+    var j = await res.json();
+    return String(j.text || "").trim();
+  }
+
+  var api = { transcribe: transcribe, PROVIDERS: PROVIDERS, ApiError: ApiError, listModels: listModels, streamChat: streamChat, pickDefault: pickDefault };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.NMAProviders = api;
 })(typeof window !== "undefined" ? window : globalThis);

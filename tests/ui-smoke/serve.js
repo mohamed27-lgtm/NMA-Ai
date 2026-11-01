@@ -31,6 +31,11 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { "content-type": "application/json" });
     return res.end(JSON.stringify({ data: [{ id: "mock-model" }, { id: "mock-big" }, { id: "whisper-x" }] }));
   }
+  if (url.pathname === "/api/v1/audio/transcriptions" && req.method === "POST") {
+    let n = 0; for await (const c of req) n += c.length;
+    res.writeHead(200, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ text: n > 800 ? "مرحبا من الصوت" : "" }));
+  }
   if (url.pathname === "/api/_last") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(lastBody)); }
   if (url.pathname === "/api/v1/chat/completions" && req.method === "POST") {
     let body = ""; for await (const c of req) body += c;

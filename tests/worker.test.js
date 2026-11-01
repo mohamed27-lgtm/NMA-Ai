@@ -12,11 +12,12 @@ const modelsOf = ids => new Response(JSON.stringify({ data: ids.map(id => ({ id 
 
 // المزوّدون الوهميون: behavior[provider] = { models, chat } حيث chat دالة (req) => Response
 globalThis.fetch = async (url, init = {}) => {
-  const u = String(url), body = init.body ? JSON.parse(init.body) : null;
+  const u = String(url), body = typeof init.body === "string" ? JSON.parse(init.body) : null;
   const prov = u.includes("groq.com") ? "groq" : u.includes("googleapis.com") ? "gemini" : u.includes("openrouter.ai") ? "openrouter" : "?";
   calls.push({ prov, url: u, auth: (init.headers || {}).authorization, body });
   const b = behavior[prov];
   if (!b) return new Response("{}", { status: 500 });
+  if (u.endsWith("/audio/transcriptions")) return b.stt ? b.stt(init.body) : new Response("{}", { status: 500 });
   if (u.endsWith("/models")) return b.models ? modelsOf(b.models) : new Response("{}", { status: 401 });
   return b.chat(body);
 };
@@ -27,7 +28,7 @@ const req = (body, ip, method = "POST", p = "/v1/chat/completions") =>
   new Request("https://proxy.test" + p, { method, headers: { "content-type": "application/json", "cf-connecting-ip": ip || "9.9." + (++n) }, body: method === "POST" ? JSON.stringify(body) : undefined });
 const msgs = [{ role: "user", content: "مرحبا" }];
 
-let pass = 0;
+let pass = 0, n0 = 0;
 async function t(name, fn) {
   calls.length = 0;
   try { await fn(); pass++; console.log("  ✔", name); }
@@ -143,6 +144,22 @@ async function t(name, fn) {
     await bad([{ role: "assistant", content: [{ type: "text", text: "x" }] }], 400);
     await bad(vmsg(4), 413);
     await bad([{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/jpeg;base64," + "A".repeat(1500001) } }] }], 413);
+  });
+
+  await t("الصوت: يحوّل التسجيل إلى نص عبر Groq Whisper ويرفض الصيغ والأحجام الخاطئة", async () => {
+    let seen;
+    behavior = { groq: { stt: fd => { seen = fd; return new Response(JSON.stringify({ text: " مرحبا بكم " }), { status: 200 }); } } };
+    const aud = (type, n, ip) => new Request("https://proxy.test/v1/audio/transcriptions?lang=ar", { method: "POST", headers: { "content-type": type, "cf-connecting-ip": ip || "3.3." + (++n0) }, body: new Uint8Array(n) });
+    let r = await handle(aud("audio/webm;codecs=opus", 5000), ENV);
+    assert.strictEqual(r.status, 200); assert.strictEqual((await r.json()).text, "مرحبا بكم");
+    assert.strictEqual(seen.get("model"), "whisper-large-v3-turbo"); assert.strictEqual(seen.get("language"), "ar");
+    assert.strictEqual(calls[0].auth, "Bearer gsk_SECRET1");
+    assert.strictEqual((await handle(aud("text/plain", 5000), ENV)).status, 400);
+    assert.strictEqual((await handle(aud("audio/webm", 100), ENV)).status, 400);
+    assert.strictEqual((await handle(aud("audio/webm", 3000000), ENV)).status, 413);
+    assert.strictEqual((await handle(aud("audio/webm", 5000), {})).status, 503);
+    behavior = { groq: { stt: () => new Response("{}", { status: 429 }) } };
+    assert.strictEqual((await handle(aud("audio/webm", 5000), ENV)).status, 429);
   });
 
   await t("حد الاستخدام: أكثر من 20 طلبًا في الدقيقة من نفس العنوان -> 429، وعنوان آخر غير متأثر", async () => {

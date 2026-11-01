@@ -32,7 +32,7 @@ const UPSTREAMS = {
 };
 
 const LIMITS = { perMinute: 20, maxMessages: 60, maxChars: 64000, maxTokens: 2000, defaultTokens: 1500,
-  maxImages: 3, maxImageChars: 1500000, maxTotalImageChars: 4000000 };
+  maxAudioBytes: 2500000, maxImages: 3, maxImageChars: 1500000, maxTotalImageChars: 4000000 };
 const IMG_URL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+\/=]+$/;
 const hits = new Map();          // ip -> [timestamps]  (على مستوى النسخة الواحدة من الـ Worker)
 const modelCache = new Map();    // provider -> { id, at }
@@ -105,6 +105,36 @@ function sanitize(body) {
   return { messages, vision: images > 0 };
 }
 
+// تحويل الكلام إلى نص عبر Whisper على Groq. الجسم: بايتات الصوت الخام (webm/ogg/mp4/wav) بنوع audio/*
+const AUDIO_EXT = { "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/aac": "m4a", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav" };
+async function transcribe(req, env) {
+  const ip = req.headers.get("cf-connecting-ip") || "unknown";
+  if (limited(ip)) return json(429, "طلبات كثيرة خلال دقيقة. انتظر قليلًا.", { "retry-after": "30" });
+  if (!env.GROQ_API_KEY) return json(503, "خدمة تحويل الصوت غير مهيأة.");
+  const type = (req.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (!AUDIO_EXT[type]) return json(400, "صيغة الصوت غير مدعومة.");
+  const buf = await req.arrayBuffer();
+  if (buf.byteLength < 800) return json(400, "التسجيل قصير جدًا.");
+  if (buf.byteLength > LIMITS.maxAudioBytes) return json(413, "التسجيل طويل جدًا.");
+  const lang = (new URL(req.url).searchParams.get("lang") || "").toLowerCase();
+  let status = 503;
+  for (const model of ["whisper-large-v3-turbo", "whisper-large-v3"]) {
+    try {
+      const fd = new FormData();
+      fd.append("file", new Blob([buf], { type }), "voice." + AUDIO_EXT[type]);
+      fd.append("model", model); fd.append("response_format", "json"); fd.append("temperature", "0");
+      if (/^[a-z]{2}$/.test(lang)) fd.append("language", lang);
+      const res = await fetch(UPSTREAMS.groq.base + "/audio/transcriptions", { method: "POST", headers: { authorization: "Bearer " + env.GROQ_API_KEY }, body: fd });
+      if (res.ok) {
+        const j = await res.json();
+        return new Response(JSON.stringify({ text: String(j.text || "").trim() }), { headers: { "content-type": "application/json; charset=utf-8", ...CORS } });
+      }
+      status = res.status; try { await res.body.cancel(); } catch (e) { /* تجاهل */ }
+    } catch (e) { /* جرّب التالي */ }
+  }
+  return status === 429 ? json(429, "الخدمة مشغولة الآن. حاول بعد دقيقة.", { "retry-after": "60" }) : json(503, "تعذّر تحويل الصوت إلى نص مؤقتًا.");
+}
+
 export async function handle(req, env) {
   const url = new URL(req.url);
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
@@ -117,6 +147,7 @@ export async function handle(req, env) {
   if (url.pathname === "/v1/models" && req.method === "GET") {
     return new Response(JSON.stringify({ data: [{ id: "nma-auto", object: "model" }] }), { headers: { "content-type": "application/json", ...CORS } });
   }
+  if (url.pathname === "/v1/audio/transcriptions" && req.method === "POST") return transcribe(req, env);
   if (url.pathname !== "/v1/chat/completions" || req.method !== "POST") return json(404, "المسار غير موجود.");
 
   const ip = req.headers.get("cf-connecting-ip") || "unknown";

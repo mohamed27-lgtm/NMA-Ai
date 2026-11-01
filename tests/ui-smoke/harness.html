@@ -107,6 +107,27 @@ f.onload = async () => {
       await ask("اشرح لي الذكاء الاصطناعي");
       results.replied = /رد تجريبي/.test(d.querySelector(".msg.bot .bubble").textContent);
       results.noError = !d.querySelector(".errbox");
+      // الإملاء الصوتي بمسجّل وهمي
+      results.micVisible = !$("mic").hidden;
+      Object.defineProperty(w.navigator, "mediaDevices", { value: { getUserMedia: async () => ({ getTracks: () => [] }) }, configurable: true });
+      w.MediaRecorder = class { static isTypeSupported() { return true; } constructor() { this.mimeType = "audio/webm"; this.state = "inactive"; }
+        start() { this.state = "recording"; } stop() { this.state = "inactive"; this.ondataavailable({ data: new w.Blob([new Uint8Array(5000)]) }); setTimeout(() => this.onstop(), 0); } };
+      $("mic").click();
+      await until(() => $("mic").classList.contains("rec"), 2000);
+      results.micRecording = $("mic").classList.contains("rec");
+      $("mic").click();
+      await until(() => $("input").value.indexOf("مرحبا من الصوت") >= 0, 3000);
+      results.micTranscribed = $("input").value.indexOf("مرحبا من الصوت") >= 0;
+      results.micReset = !$("mic").classList.contains("rec") && !$("mic").classList.contains("wait");
+      // قراءة الرد
+      let spoken = [];
+      w.speechSynthesis.speak = u => spoken.push(u); w.speechSynthesis.cancel = () => {};
+      w.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; } };
+      const sp = d.querySelector('[data-act="speak"]');
+      results.speakButton = !!sp;
+      if (sp) { sp.click(); await sleep(50);
+        results.speakArabic = spoken.length > 0 && spoken.every(u => u.lang === "ar-SA") && !spoken.some(u => /[*#`|]|base64/.test(u.text));
+        results.speakToggle = sp.textContent.indexOf("إيقاف") >= 0; }
       $("openSettings").click(); await sleep(300);
       results.providerIsNma = $("provider").value === "nma";
       results.keyHidden = $("keyRow").style.display === "none" && $("modelRow").style.display === "none";
