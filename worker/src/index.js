@@ -17,18 +17,23 @@ const UPSTREAMS = {
   groq: {
     base: "https://api.groq.com/openai/v1", keyVar: "GROQ_API_KEY",
     accept: () => true, prefer: [/gpt-oss-120b/i, /llama.*70b/i, /gpt-oss/i],
+    vision: { accept: id => /llama-4|scout|maverick|vision/i.test(id), prefer: [/scout/i, /maverick/i, /vision/i] },
   },
   gemini: {
     base: "https://generativelanguage.googleapis.com/v1beta/openai", keyVar: "GEMINI_API_KEY",
     accept: id => /^gemini/i.test(id), prefer: [/flash(?!.*lite)/i, /flash/i], sortDesc: true,
+    vision: { accept: id => /^gemini/i.test(id), prefer: [/flash(?!.*lite)/i, /flash/i] },
   },
   openrouter: {
     base: "https://openrouter.ai/api/v1", keyVar: "OPENROUTER_API_KEY",
     accept: id => /:free$/.test(id), prefer: [/nemotron.*ultra|inkling|minimax|gemma.*31b/i],
+    vision: { accept: id => /:free$/.test(id) && /gemma|vl|vision|llama-4/i.test(id), prefer: [/gemma/i, /vl/i, /llama-4/i] },
   },
 };
 
-const LIMITS = { perMinute: 20, maxMessages: 60, maxChars: 24000, maxTokens: 2000, defaultTokens: 1500 };
+const LIMITS = { perMinute: 20, maxMessages: 60, maxChars: 64000, maxTokens: 2000, defaultTokens: 1500,
+  maxImages: 3, maxImageChars: 1500000, maxTotalImageChars: 4000000 };
+const IMG_URL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+\/=]+$/;
 const hits = new Map();          // ip -> [timestamps]  (على مستوى النسخة الواحدة من الـ Worker)
 const modelCache = new Map();    // provider -> { id, at }
 
@@ -50,10 +55,13 @@ function order(env) {
   return names.filter(n => env[UPSTREAMS[n].keyVar]);
 }
 
-async function resolveModel(name, env) {
-  const hit = modelCache.get(name);
+async function resolveModel(name, env, vision) {
+  const key = vision ? name + ":v" : name;
+  const hit = modelCache.get(key);
   if (hit && Date.now() - hit.at < 3600000) return hit.id;
-  const up = UPSTREAMS[name];
+  const up0 = UPSTREAMS[name];
+  const up = vision ? { ...up0, ...up0.vision } : up0;
+  if (vision && !up0.vision) throw Object.assign(new Error("no vision"), { status: 404 });
   const res = await fetch(up.base + "/models", { headers: { authorization: "Bearer " + env[up.keyVar] } });
   if (!res.ok) throw Object.assign(new Error("models " + res.status), { status: res.status });
   const j = await res.json();
@@ -64,20 +72,37 @@ async function resolveModel(name, env) {
   for (const re of up.prefer) { id = ids.find(x => re.test(x)); if (id) break; }
   id = id || ids[0];
   if (!id) throw Object.assign(new Error("no model"), { status: 404 });
-  modelCache.set(name, { id, at: Date.now() });
+  modelCache.set(key, { id, at: Date.now() });
   return id;
 }
 
-function validate(body) {
-  if (!body || !Array.isArray(body.messages) || !body.messages.length) return "أرسل مصفوفة messages.";
-  if (body.messages.length > LIMITS.maxMessages) return "عدد الرسائل كبير جدًا.";
-  let chars = 0;
+// يتحقق من الرسائل ويُعيد نسخة منقّاة. المحتوى نص أو مصفوفة أجزاء (نص/صورة data:) لرسائل المستخدم فقط.
+function sanitize(body) {
+  const bad = (status, error) => ({ status, error });
+  if (!body || !Array.isArray(body.messages) || !body.messages.length) return bad(400, "أرسل مصفوفة messages.");
+  if (body.messages.length > LIMITS.maxMessages) return bad(413, "عدد الرسائل كبير جدًا.");
+  let chars = 0, images = 0, imgChars = 0;
+  const messages = [];
   for (const m of body.messages) {
-    if (!m || !["user", "assistant", "system"].includes(m.role) || typeof m.content !== "string") return "صيغة الرسائل غير صحيحة.";
-    chars += m.content.length;
+    if (!m || !["user", "assistant", "system"].includes(m.role)) return bad(400, "صيغة الرسائل غير صحيحة.");
+    if (typeof m.content === "string") { chars += m.content.length; messages.push({ role: m.role, content: m.content }); continue; }
+    if (m.role !== "user" || !Array.isArray(m.content) || !m.content.length) return bad(400, "صيغة الرسائل غير صحيحة.");
+    const parts = [];
+    for (const p of m.content) {
+      if (p && p.type === "text" && typeof p.text === "string") { chars += p.text.length; parts.push({ type: "text", text: p.text }); }
+      else if (p && p.type === "image_url" && p.image_url && typeof p.image_url.url === "string") {
+        const u = p.image_url.url;
+        if (!IMG_URL.test(u)) return bad(400, "صيغة الصورة غير مدعومة.");
+        if (u.length > LIMITS.maxImageChars) return bad(413, "الصورة كبيرة جدًا.");
+        images++; imgChars += u.length; parts.push({ type: "image_url", image_url: { url: u } });
+      } else return bad(400, "صيغة الرسائل غير صحيحة.");
+    }
+    messages.push({ role: m.role, content: parts });
   }
-  if (chars > LIMITS.maxChars) return "المحادثة أطول من الحد المسموح. ابدأ محادثة جديدة.";
-  return null;
+  if (chars > LIMITS.maxChars) return bad(413, "المحادثة أطول من الحد المسموح. ابدأ محادثة جديدة.");
+  if (images > LIMITS.maxImages) return bad(413, "عدد الصور كبير جدًا (الحد " + LIMITS.maxImages + ").");
+  if (imgChars > LIMITS.maxTotalImageChars) return bad(413, "حجم الصور كبير جدًا.");
+  return { messages, vision: images > 0 };
 }
 
 export async function handle(req, env) {
@@ -99,21 +124,22 @@ export async function handle(req, env) {
 
   let body;
   try { body = await req.json(); } catch (e) { return json(400, "الجسم ليس JSON صالحًا."); }
-  const bad = validate(body);
-  if (bad) return json(bad.includes("أطول") || bad.includes("كبير") ? 413 : 400, bad);
+  const clean = sanitize(body);
+  if (clean.error) return json(clean.status, clean.error);
 
-  const providers = order(env);
+  let providers = order(env);
+  if (clean.vision) providers = ["gemini", "groq", "openrouter"].filter(n => providers.includes(n));   // الرؤية: Gemini أولًا
   if (!providers.length) return json(503, "الخدمة غير مهيأة بعد (لا توجد مفاتيح).");
 
   const temperature = Math.min(1.5, Math.max(0, typeof body.temperature === "number" ? body.temperature : 0.7));
   const maxTokens = Math.min(LIMITS.maxTokens, Math.max(1, Number(body.max_tokens) || LIMITS.defaultTokens));
-  const messages = body.messages.map(m => ({ role: m.role, content: m.content }));   // نمرّر الحقول المسموحة فقط
+  const messages = clean.messages;   // نمرّر الحقول المنقّاة فقط
 
   let sawRate = false;
   for (const name of providers) {
     const up = UPSTREAMS[name];
     try {
-      const model = await resolveModel(name, env);
+      const model = await resolveModel(name, env, clean.vision);
       const res = await fetch(up.base + "/chat/completions", {
         method: "POST",
         headers: { "content-type": "application/json", authorization: "Bearer " + env[up.keyVar] },
@@ -126,7 +152,7 @@ export async function handle(req, env) {
         });
       }
       if (res.status === 429) sawRate = true;
-      if (res.status === 404 || res.status === 400) modelCache.delete(name);   // ربما اختفى النموذج: أعد الاختيار لاحقًا
+      if (res.status === 404 || res.status === 400) modelCache.delete(clean.vision ? name + ":v" : name);   // ربما اختفى النموذج: أعد الاختيار لاحقًا
       try { await res.body.cancel(); } catch (e) { /* تجاهل */ }
     } catch (e) {
       if (e && e.status === 429) sawRate = true;

@@ -11,7 +11,8 @@
     gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
     send: '<svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
     stop: '<svg viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
-    close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+    close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    clip: '<svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-8"/></svg>'
   };
 
   /* ---------- التخزين ---------- */
@@ -20,6 +21,10 @@
     set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   };
   var DEFAULT_SYSTEM = "أنت NMA-Ai، مساعد ذكي ودود ومحترف. أجب بلغة المستخدم، بدقة ووضوح، ونسّق الإجابة بشكل مرتب عند الحاجة (قوائم، أكواد، جداول). إن لم تكن متأكدًا من معلومة فقل ذلك بصراحة.";
+  // قاعدة ثابتة تُضاف عند الطلب (لا تظهر في الإعدادات ولا يعدّلها المستخدم)
+  var IMAGE_RULE = "قواعد ثابتة: لا تستطيع رسم الصور أو توليدها الآن، ولا تُخرج أبدًا روابط صور مختلقة أو نص base64 أو data:image. إن طُلب منك رسم صورة فاعتذر باختصار واعرض وصفًا نصيًا أو فكرة للتصميم. يمكنك تحليل الصور والملفات النصية التي يرسلها المستخدم نفسه ووصفها والإجابة عنها.";
+  var MAX_ATT = 4, MAX_TEXT = 15000;
+  var pending = [];
   // عنوان الخادم الوسيط: يُحقن عند البناء في config.js (ويمكن تجاوزه محليًا بـ localStorage للتجارب)
   function workerUrl() {
     var v = ""; try { v = localStorage.getItem("nma.workerUrl") || ""; } catch (e) {}
@@ -41,7 +46,18 @@
     return (settings.provider === "custom" ? !!c.baseUrl : !!c.apiKey) && !!c.model;
   }
   function saveSettings() { store.set("nma.settings", settings); }
-  function saveChats() { store.set("nma.chats", chats); store.set("nma.current", currentId); }
+  // عند الحفظ نحذف بيانات الصور الكاملة (نُبقي المصغّرة) كي لا يمتلئ تخزين الهاتف
+  function persistable() {
+    return chats.map(function (c) {
+      return Object.assign({}, c, { messages: c.messages.map(function (m) {
+        if (!m.attachments) return m;
+        return Object.assign({}, m, { attachments: m.attachments.map(function (a) {
+          return a.kind === "image" ? { kind: "image", mime: a.mime, thumb: a.thumb, name: a.name } : a;
+        }) });
+      }) });
+    });
+  }
+  function saveChats() { store.set("nma.chats", persistable()); store.set("nma.current", currentId); }
   function cur() { for (var i = 0; i < chats.length; i++) if (chats[i].id === currentId) return chats[i]; return null; }
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
@@ -58,6 +74,8 @@
     s = esc(s);
     var codes = [];
     s = s.replace(/`([^`\n]+)`/g, function (_, c) { codes.push(c); return "\u0001" + (codes.length - 1) + "\u0001"; });
+    // صور حقيقية بروابط https فقط (قبل الروابط العادية). النص مُهرَّب مسبقًا فلا يمكن حقن وسوم.
+    s = s.replace(/!\[([^\]\n]*)\]\((https:\/\/[^\s)"']+)\)/g, '<img class="mdimg" src="$2" alt="$1" loading="lazy" referrerpolicy="no-referrer">');
     s = s.replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>")
          .replace(/(^|[\s(>])\*([^*\n]+?)\*(?=[\s).,;:!?،؛]|$)/g, "$1<em>$2</em>")
          .replace(/~~([^~\n]+?)~~/g, "<del>$1</del>")
@@ -68,7 +86,14 @@
   function isTableSep(l) { return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l) && l.indexOf("-") >= 0; }
   function cells(l) { return l.trim().replace(/^\||\|$/g, "").split("|").map(function (c) { return c.trim(); }); }
 
+  // النماذج النصية لا ترسم صورًا؛ كثيرًا ما تُخرج base64 وهميًا يظهر كنص ضخم. نستبدله بملاحظة قصيرة.
+  function cleanFakeImages(t) {
+    return t.replace(/!?\[[^\]\n]*\]\(\s*data:image\/[^)\n]*\)?/g, "*(صورة غير متاحة: النموذج لا يستطيع رسم الصور داخل النص)*")
+            .replace(/data:image\/[a-z+.-]+;base64,[A-Za-z0-9+\/=]{40,}/g, "*(صورة غير متاحة)*");
+  }
+
   function md(text) {
+    text = cleanFakeImages(text);
     var out = [], lines = text.replace(/\r/g, "").split("\n"), i = 0, para = [];
     function flush() { if (para.length) { out.push('<p dir="auto">' + para.map(inline).join("<br>") + "</p>"); para = []; } }
     while (i < lines.length) {
@@ -141,7 +166,16 @@
     n.className = "msg " + (m.role === "user" ? "user" : "bot"); n.dataset.idx = idx;
     if (m.role === "user") {
       n.innerHTML = '<div class="col"><div class="bubble" dir="auto"></div></div>';
-      n.querySelector(".bubble").textContent = m.content;
+      var ub = n.querySelector(".bubble");
+      if (m.attachments && m.attachments.length) {
+        var box = document.createElement("div"); box.className = "atts";
+        m.attachments.forEach(function (a) {
+          if (a.kind === "image") { var im = document.createElement("img"); im.src = a.thumb || ""; im.alt = a.name || "صورة"; box.appendChild(im); }
+          else { var ch = document.createElement("span"); ch.className = "chipf"; ch.textContent = "📄 " + (a.name || "ملف"); box.appendChild(ch); }
+        });
+        ub.appendChild(box);
+      }
+      if (m.content) { var t = document.createElement("span"); t.textContent = m.content; ub.appendChild(t); }
     } else {
       n.innerHTML = '<div class="av">✦</div><div class="col"><div class="bubble" dir="auto"></div><div class="extra"></div></div>';
       fillBot(n, m, isLast);
@@ -219,12 +253,27 @@
 
     var raf = 0;
     function paint() { raf = 0; bubble.innerHTML = md(bot.content); scrollDown(); bubble.classList.add("cursor"); }
-    var history = c.messages.slice(0, -1).filter(function (m) { return m.content && !(m.role === "assistant" && m.error && !m.content); }).slice(-30)
-      .map(function (m) { return { role: m.role, content: m.content }; });
+    var base = c.messages.slice(0, -1).filter(function (m) { return (m.content || (m.attachments && m.attachments.length)) && !(m.role === "assistant" && m.error && !m.content); }).slice(-30);
+    var lastUsers = []; base.forEach(function (m, i) { if (m.role === "user") lastUsers.push(i); });
+    var imgFrom = lastUsers.slice(-2)[0];          // الصور تُرسل لآخر رسالتين من المستخدم فقط
+    var history = base.map(function (m, i) {
+      var text = m.content || "", images = [];
+      (m.attachments || []).forEach(function (a) {
+        if (a.kind === "text") text += (text ? "\n\n" : "") + "[ملف: " + a.name + "]\n```\n" + a.text + "\n```";
+        else if (a.kind === "image") {
+          if (a.data && imgFrom !== undefined && i >= imgFrom) images.push({ mime: a.mime, data: a.data });
+          else text += (text ? "\n" : "") + "[صورة مرفقة: " + (a.name || "صورة") + "]";
+        }
+      });
+      if (!text && images.length) text = "حلّل هذه الصورة.";
+      var o = { role: m.role, content: text };
+      if (images.length) o.images = images;
+      return o;
+    });
 
     try {
       await P.streamChat(cfg(), {
-        system: settings.system, temperature: Number(settings.temp), messages: history, signal: controller.signal,
+        system: (settings.system || "") + "\n\n" + IMAGE_RULE, temperature: Number(settings.temp), messages: history, signal: controller.signal,
         onToken: function (t) { bot.content += t; if (!raf) raf = requestAnimationFrame(paint); }
       });
     } catch (e) {
@@ -240,15 +289,80 @@
 
   async function send(text) {
     text = (text == null ? $("input").value : text).trim();
-    if (!text || busy) return;
+    var atts = pending.slice();
+    if ((!text && !atts.length) || busy) return;
     if (!isReady()) { openSettings(); return; }
     var c = cur();
     if (!c) { c = { id: uid(), title: "محادثة جديدة", messages: [], updated: Date.now() }; chats.push(c); currentId = c.id; }
-    if (!c.messages.length) c.title = text.replace(/\s+/g, " ").slice(0, 42);
-    c.messages.push({ role: "user", content: text });
+    if (!c.messages.length) c.title = (text || (atts[0] && atts[0].name) || "مرفق").replace(/\s+/g, " ").slice(0, 42);
+    var um = { role: "user", content: text };
+    if (atts.length) um.attachments = atts;
+    c.messages.push(um);
+    pending = []; renderTray();
     $("input").value = ""; autosize(); saveChats();
     await generate();
   }
+
+  /* ---------- المرفقات ---------- */
+  function toast(msg) {
+    var t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t);
+    setTimeout(function () { t.remove(); }, 3500);
+  }
+  function renderTray() {
+    var tr = $("tray"); tr.innerHTML = ""; tr.classList.toggle("has", pending.length > 0);
+    pending.forEach(function (a, i) {
+      var d = document.createElement("div"); d.className = "att";
+      if (a.kind === "image") { var im = document.createElement("img"); im.src = a.thumb; im.alt = ""; d.appendChild(im); }
+      var nm = document.createElement("span"); nm.className = "nm"; nm.textContent = (a.kind === "text" ? "📄 " : "") + (a.name || "صورة"); d.appendChild(nm);
+      var x = document.createElement("button"); x.className = "x"; x.type = "button"; x.setAttribute("aria-label", "إزالة"); x.textContent = "✕";
+      x.onclick = function () { pending.splice(i, 1); renderTray(); };
+      d.appendChild(x); tr.appendChild(d);
+    });
+  }
+  function readAsDataURL(file) {
+    return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.onerror = function () { no(r.error); }; r.readAsDataURL(file); });
+  }
+  function loadImg(src) {
+    return new Promise(function (ok, no) { var im = new Image(); im.onload = function () { ok(im); }; im.onerror = function () { no(new Error("img")); }; im.src = src; });
+  }
+  // تصغير الصورة وضغطها JPEG ليكون الإرسال خفيفًا ومناسبًا لحدود الخادم
+  async function compressImage(file) {
+    var im = await loadImg(await readAsDataURL(file));
+    function draw(maxSide) {
+      var k = Math.min(1, maxSide / Math.max(im.naturalWidth, im.naturalHeight));
+      var cv = document.createElement("canvas"); cv.width = Math.max(1, Math.round(im.naturalWidth * k)); cv.height = Math.max(1, Math.round(im.naturalHeight * k));
+      var g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(im, 0, 0, cv.width, cv.height);
+      return cv;
+    }
+    var side = 1280, q = 0.8, url;
+    for (var n = 0; n < 8; n++) {
+      url = draw(side).toDataURL("image/jpeg", q);
+      if (url.length <= 900000) break;
+      if (q > 0.5) q -= 0.1; else side = Math.round(side * 0.8);
+    }
+    var thumb = draw(120).toDataURL("image/jpeg", 0.7);
+    return { kind: "image", mime: "image/jpeg", data: url.slice(url.indexOf(",") + 1), thumb: thumb, name: file.name || "صورة" };
+  }
+  var TEXT_EXT = /\.(txt|md|csv|json|js|ts|py|html|css|xml|ya?ml|log|java|c|cpp|cs|go|rs|php|sql|sh)$/i;
+  async function addFiles(files) {
+    for (var i = 0; i < files.length; i++) {
+      var f = files[i];
+      if (pending.length >= MAX_ATT) { toast("الحد الأقصى " + MAX_ATT + " مرفقات في الرسالة الواحدة."); break; }
+      try {
+        if (/^image\//.test(f.type)) pending.push(await compressImage(f));
+        else if (/pdf/i.test(f.type) || /\.pdf$/i.test(f.name)) toast("ملفات PDF غير مدعومة بعد. أرسل صورة للصفحة أو الصق النص.");
+        else if (/^text\//.test(f.type) || TEXT_EXT.test(f.name)) {
+          var t = await f.text(), cut = t.length > MAX_TEXT;
+          pending.push({ kind: "text", name: f.name, text: cut ? t.slice(0, MAX_TEXT) + "\n…(تم اقتطاع باقي الملف)" : t });
+          if (cut) toast("الملف طويل: أُرسل أول " + MAX_TEXT + " حرف فقط.");
+        } else toast("نوع الملف غير مدعوم: " + f.name);
+      } catch (e) { toast("تعذّرت قراءة الملف: " + f.name); }
+    }
+    renderTray();
+  }
+  $("attach").innerHTML = ICON.clip;
+  $("attach").onclick = function () { if (!busy) $("file").click(); };
+  $("file").onchange = function () { var fs = Array.prototype.slice.call(this.files); this.value = ""; addFiles(fs); };
 
   /* ---------- الأحداث ---------- */
   var input = $("input");

@@ -16,9 +16,13 @@ const REPLY = [
   "| الاسم | القيمة |\n|---|---|\n| أ | 1 |\n| ب | 2 |\n\n",
   "> اقتباس قصير\n\n",
   "```python\ndef hello():\n    print(\"hi\")\n```\n\n",
+  "| المدينة | الوصف الطويل للمدينة | عدد السكان | ملاحظات إضافية |\n|---|---|---|---|\n| الرياض | عاصمة المملكة وأكبر مدنها | 7000000 | مركز اقتصادي وإداري مهم |\n| جدة | مدينة ساحلية على البحر الأحمر | 4000000 | بوابة الحرمين الشريفين |\n\n",
+  "![صورة](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==)\n\n",
+  "![شعار حقيقي](https://example.com/logo.png)\n\n",
   "English line: *works* in mixed text <b>not bold</b>.\n",
 ].join("");
 
+let lastBody = null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 http.createServer(async (req, res) => {
@@ -27,9 +31,11 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { "content-type": "application/json" });
     return res.end(JSON.stringify({ data: [{ id: "mock-model" }, { id: "mock-big" }, { id: "whisper-x" }] }));
   }
+  if (url.pathname === "/api/_last") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(lastBody)); }
   if (url.pathname === "/api/v1/chat/completions" && req.method === "POST") {
     let body = ""; for await (const c of req) body += c;
-    const j = JSON.parse(body), last = j.messages[j.messages.length - 1].content;
+    const j = JSON.parse(body); lastBody = j;
+    const lc = j.messages[j.messages.length - 1].content, last = typeof lc === "string" ? lc : lc.map(p => p.text || "").join(" ");
     if (/خطأ/.test(last)) { res.writeHead(429, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: "rate" } })); }
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (let i = 0; i < REPLY.length; i += 14) {

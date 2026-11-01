@@ -11,6 +11,7 @@ async function dribble(res, str, size = 7) {
   for (let i = 0; i < b.length; i += size) { res.write(b.subarray(i, i + size)); await sleep(2); }
 }
 
+let lastBody = null;
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   let body = ""; for await (const c of req) body += c;
@@ -37,6 +38,10 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "text/event-stream" });
       return res.end('data: {"promptFeedback":{"blockReason":"SAFETY"}}\r\n\r\n');
     }
+    if (url.pathname.includes("vis")) {
+      lastBody = j; res.writeHead(200, { "content-type": "text/event-stream" });
+      return res.end("data: " + JSON.stringify({ candidates: [{ content: { parts: [{ text: "ok" }] } }] }) + "\r\n\r\n");
+    }
     assert.strictEqual(j.contents[0].role, "user");
     assert.strictEqual(j.contents[1].role, "model");               // assistant -> model
     assert.strictEqual(j.systemInstruction.parts[0].text, "SYS");
@@ -62,6 +67,10 @@ const server = http.createServer(async (req, res) => {
     if (j.model === "limited") { res.writeHead(429, { "content-type": "application/json" }); return res.end("{}"); }
     if (j.model === "boom") { res.writeHead(500); return res.end("oops"); }
     assert.strictEqual(j.stream, true);
+    if (j.model === "vis") {
+      lastBody = j; res.writeHead(200, { "content-type": "text/event-stream" });
+      return res.end("data: " + JSON.stringify({ choices: [{ delta: { content: "ok" } }] }) + "\n\ndata: [DONE]\n\n");
+    }
     if (j.model === "m") assert.strictEqual(j.messages[0].role, "system");   // الطلب العادي يحمل تعليمات النظام
     res.writeHead(200, { "content-type": "text/event-stream" });
     const d = t => "data: " + JSON.stringify({ choices: [{ delta: t === null ? { role: "assistant" } : { content: t } }] }) + "\n\n";
@@ -112,6 +121,19 @@ server.listen(0, async () => {
     let out = "";
     await P.streamChat(gem(), { system: "SYS", messages: [{ role: "user", content: "هلا" }, { role: "assistant", content: "هلا" }, { role: "user", content: "ثم؟" }], onToken: s => out += s });
     assert.strictEqual(out, "مرحبا بك، كيف أساعدك؟");
+  });
+  await t("الصور: Gemini يرسلها inline_data قبل النص، وOpenAI يرسلها image_url ضمن مصفوفة", async () => {
+    const msgs = [{ role: "user", content: "ما هذا؟", images: [{ mime: "image/jpeg", data: "QUJD" }] }, { role: "assistant", content: "صورة" }, { role: "user", content: "وبعد؟" }];
+    await P.streamChat(gem({ model: "vis" }), { messages: msgs, onToken() {} });
+    const parts = lastBody.contents[0].parts;
+    assert.deepStrictEqual(parts[0], { inline_data: { mime_type: "image/jpeg", data: "QUJD" } });
+    assert.strictEqual(parts[1].text, "ما هذا؟");
+    assert.deepStrictEqual(lastBody.contents[2].parts, [{ text: "وبعد؟" }]);     // بلا صور: نص فقط
+    await P.streamChat(oai({ model: "vis" }), { messages: msgs, onToken() {} });
+    const c0 = lastBody.messages[0].content;
+    assert.ok(Array.isArray(c0)); assert.strictEqual(c0[0].type, "text");
+    assert.strictEqual(c0[1].image_url.url, "data:image/jpeg;base64,QUJD");
+    assert.strictEqual(lastBody.messages[2].content, "وبعد؟");
   });
   await t("Gemini: 429 -> rate", () => rejects(() => P.streamChat(gem({ model: "limited" }), { messages: [{ role: "user", content: "x" }], onToken() {} }), "rate"));
   await t("Gemini: حجب السلامة -> blocked", () => rejects(() => P.streamChat(gem({ model: "blocked" }), { messages: [{ role: "user", content: "x" }], onToken() {} }), "blocked"));

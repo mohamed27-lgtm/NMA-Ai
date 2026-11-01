@@ -172,7 +172,11 @@
     if (p.kind === "gemini") {
       url = base + "/models/" + encodeURIComponent(cfg.model) + ":streamGenerateContent?alt=sse";
       body = {
-        contents: req.messages.map(function (m) { return { role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }; }),
+        contents: req.messages.map(function (m) {
+          var parts = (m.images || []).map(function (im) { return { inline_data: { mime_type: im.mime, data: im.data } }; });
+          parts.push({ text: m.content });
+          return { role: m.role === "assistant" ? "model" : "user", parts: parts };
+        }),
         generationConfig: { temperature: temp }
       };
       if (req.system) body.systemInstruction = { parts: [{ text: req.system }] };
@@ -181,7 +185,12 @@
       var msgs = req.system ? [{ role: "system", content: req.system }] : [];
       body = {
         model: cfg.model, stream: true, temperature: temp,
-        messages: msgs.concat(req.messages.map(function (m) { return { role: m.role, content: m.content }; }))
+        messages: msgs.concat(req.messages.map(function (m) {
+          if (!m.images || !m.images.length) return { role: m.role, content: m.content };
+          var parts = [{ type: "text", text: m.content }];
+          m.images.forEach(function (im) { parts.push({ type: "image_url", image_url: { url: "data:" + im.mime + ";base64," + im.data } }); });
+          return { role: m.role, content: parts };
+        }))
       };
     }
 

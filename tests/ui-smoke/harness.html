@@ -41,7 +41,13 @@ f.onload = async () => {
       results.link = !!b.querySelector('a[target="_blank"]');
       results.listUl = !!b.querySelector("ul li");
       results.listOl = !!b.querySelector("ol li");
-      results.table = b.querySelectorAll("table tr").length === 3;
+      results.table = b.querySelector("table").querySelectorAll("tr").length === 3;
+      const wide = b.querySelectorAll("table")[1];
+      results.noCharWrap = !!wide && Array.from(wide.querySelectorAll("th")).every(h => h.getBoundingClientRect().height < 60) && getComputedStyle(wide.querySelector("td")).overflowWrap === "normal";
+      results.fakeImageHidden = !b.querySelector('img[src^="data:"]') && !/base64/.test(b.textContent) && /صورة غير متاحة/.test(b.textContent);
+      const real = b.querySelector("img.mdimg");
+      results.realImageShown = !!real && real.src === "https://example.com/logo.png";
+      results.systemRule = await fetch("/api/_last").then(r => r.json()).then(j => /base64/.test(j.messages[0].content));
       results.quote = !!b.querySelector("blockquote");
       results.codeBlock = !!b.querySelector("pre code") && /print\("hi"\)/.test(b.querySelector("pre code").textContent);
       results.rawHtmlEscaped = !b.querySelector("b") && /<b>not bold<\/b>/.test(b.textContent);
@@ -63,6 +69,37 @@ f.onload = async () => {
       await until(() => $("send").classList.contains("stop"), 1500);
       await until(() => !$("send").classList.contains("stop"), 8000);
       results.regenKeepsCount = d.querySelectorAll(".msg").length === before;
+    }
+    if (S === "attach") {
+      const cv = d.createElement("canvas"); cv.width = 2400; cv.height = 1800;
+      const g = cv.getContext("2d"); g.fillStyle = "#3b82f6"; g.fillRect(0, 0, 2400, 1800); g.fillStyle = "#f59e0b"; g.fillRect(300, 300, 900, 700);
+      const blob = await new Promise(r => cv.toBlob(r, "image/png"));
+      const dt = new w.DataTransfer();
+      dt.items.add(new w.File([blob], "photo.png", { type: "image/png" }));
+      dt.items.add(new w.File(["name,age\nأحمد,30"], "data.csv", { type: "text/csv" }));
+      dt.items.add(new w.File(["%PDF-1.4"], "doc.pdf", { type: "application/pdf" }));
+      $("file").files = dt.files; $("file").dispatchEvent(new w.Event("change"));
+      await until(() => d.querySelectorAll("#tray .att").length === 2, 5000);
+      results.trayHasTwo = d.querySelectorAll("#tray .att").length === 2;
+      results.pdfRejected = /PDF/.test((d.querySelector(".toast") || {}).textContent || "");
+      $("input").value = "ما في الصورة وما الملف؟"; $("input").dispatchEvent(new w.Event("input"));
+      $("send").click();
+      await until(() => $("send").classList.contains("stop"), 1500);
+      await until(() => !$("send").classList.contains("stop"), 8000);
+      await sleep(60);
+      const j = await fetch("/api/_last").then(r => r.json());
+      const um = j.messages[j.messages.length - 1];
+      results.sentArray = Array.isArray(um.content);
+      const img = um.content.find(p => p.type === "image_url");
+      results.sentJpeg = !!img && /^data:image\/jpeg;base64,/.test(img.image_url.url);
+      results.sentSmall = !!img && img.image_url.url.length < 900000;
+      results.sentFileText = um.content.some(p => p.type === "text" && /data\.csv/.test(p.text) && /أحمد,30/.test(p.text));
+      results.bubbleThumb = !!d.querySelector(".msg.user .atts img") && !!d.querySelector(".msg.user .atts .chipf");
+      results.trayCleared = d.querySelectorAll("#tray .att").length === 0;
+      const saved = JSON.parse(localStorage.getItem("nma.chats"));
+      const sa = saved[0].messages[0].attachments;
+      results.persistNoData = sa.every(a => !a.data) && sa.some(a => a.kind === "image" && a.thumb);
+      results.titleFromText = $("title").textContent.indexOf("ما في") === 0;
     }
     if (S === "builtin") {
       results.noSetupCard = !d.querySelector(".setup");

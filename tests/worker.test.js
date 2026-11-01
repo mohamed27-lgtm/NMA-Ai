@@ -92,11 +92,57 @@ async function t(name, fn) {
   await t("التحقق من المدخلات: JSON خاطئ، رسائل مفقودة، دور غير صالح، حجم زائد", async () => {
     const bad = (body, st) => handle(req(body), ENV).then(r => assert.strictEqual(r.status, st));
     await bad({}, 400); await bad({ messages: [] }, 400); await bad({ messages: [{ role: "tool", content: "x" }] }, 400);
-    await bad({ messages: [{ role: "user", content: "ا".repeat(25000) }] }, 413);
+    await bad({ messages: [{ role: "user", content: "ا".repeat(65000) }] }, 413);
     await bad({ messages: Array(61).fill(msgs[0]) }, 413);
     const r = await handle(new Request("https://proxy.test/v1/chat/completions", { method: "POST", headers: { "cf-connecting-ip": "5.5.5.5" }, body: "{not json" }), ENV);
     assert.strictEqual(r.status, 400);
     assert.strictEqual((await handle(req(null, null, "GET", "/nope"), ENV)).status, 404);
+  });
+
+  const IMG = "data:image/jpeg;base64," + "QUJD".repeat(50);
+  const vmsg = (n = 1, extra = []) => [{ role: "user", content: [{ type: "text", text: "ما هذا؟" }, ...Array(n).fill({ type: "image_url", image_url: { url: IMG } }), ...extra] }];
+
+  await t("صورة: تُوجَّه إلى Gemini أولًا (نموذج flash) وتصل الأجزاء منقّاة", async () => {
+    behavior = {
+      groq: { models: ["openai/gpt-oss-120b"], chat: () => sse("لا") },
+      gemini: { models: ["models/gemini-3.5-flash"], chat: b => sse("رأيت صورة") },
+    };
+    const r = await handle(req({ messages: vmsg(2) }), ENV);
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.headers.get("x-nma-upstream"), "gemini");
+    const chat = calls.find(c => c.body && c.body.messages);
+    assert.strictEqual(chat.prov, "gemini");
+    const parts = chat.body.messages[0].content;
+    assert.strictEqual(parts.filter(p => p.type === "image_url").length, 2);
+    assert.strictEqual(parts[0].type, "text");
+  });
+
+  await t("صورة: عند فشل Gemini يستخدم Groq نموذج رؤية فقط، ويتخطى Groq إن لم يوجد", async () => {
+    let r;
+    behavior = {
+      gemini: { models: ["models/gemini-3.5-flash"], chat: () => new Response("{}", { status: 500 }) },
+      groq: { models: ["openai/gpt-oss-120b"], chat: () => sse("no") },
+      openrouter: { models: ["a/b:free", "google/gemma-4-31b-it:free"], chat: b => sse("or " + b.model) },
+    };
+    r = await handle(req({ messages: vmsg() }), ENV);
+    assert.strictEqual(r.headers.get("x-nma-upstream"), "openrouter");
+    assert.ok((await r.text()).includes("gemma"));
+    behavior = {
+      gemini: { models: ["models/gemini-3.5-flash"], chat: () => new Response("{}", { status: 429 }) },
+      groq: { models: ["openai/gpt-oss-120b", "meta-llama/llama-4-scout-17b-16e-instruct"], chat: b => sse("groq " + b.model) },
+    };
+    r = await handle(req({ messages: vmsg() }), ENV);
+    assert.strictEqual(r.headers.get("x-nma-upstream"), "groq");
+    assert.ok((await r.text()).includes("llama-4-scout"));
+  });
+
+  await t("صورة: رفض الصيغ الخطرة والمبالغ فيها (رابط خارجي، svg، كثرة الصور، حجم زائد، صورة من المساعد)", async () => {
+    const bad = (messages, st) => handle(req({ messages }), ENV).then(r => assert.strictEqual(r.status, st));
+    await bad([{ role: "user", content: [{ type: "image_url", image_url: { url: "https://evil.test/x.png" } }] }], 400);
+    await bad([{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/svg+xml;base64,QUJD" } }] }], 400);
+    await bad([{ role: "user", content: [{ type: "file", file: "x" }] }], 400);
+    await bad([{ role: "assistant", content: [{ type: "text", text: "x" }] }], 400);
+    await bad(vmsg(4), 413);
+    await bad([{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/jpeg;base64," + "A".repeat(1500001) } }] }], 413);
   });
 
   await t("حد الاستخدام: أكثر من 20 طلبًا في الدقيقة من نفس العنوان -> 429، وعنوان آخر غير متأثر", async () => {

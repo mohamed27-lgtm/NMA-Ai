@@ -78,9 +78,11 @@ a{color:var(--brand)}
 .bubble pre .ph button:hover{background:rgba(255,255,255,.12)}
 .bubble pre code{display:block;background:none;padding:12px 14px;overflow-x:auto;font-size:13px;line-height:1.6;white-space:pre;color:inherit}
 .bubble .tw{overflow-x:auto;margin:8px 0}
-.bubble table{border-collapse:collapse;font-size:.92em}
-.bubble th,.bubble td{border:1px solid var(--line);padding:6px 10px;text-align:start}
-.bubble th{background:var(--bg)}
+.bubble table{border-collapse:collapse;font-size:.92em;overflow-wrap:normal;word-break:normal;unicode-bidi:normal}
+.bubble th,.bubble td{border:1px solid var(--line);padding:6px 10px;text-align:start;overflow-wrap:normal;word-break:normal;min-width:4.5em;vertical-align:top}
+.bubble th{background:var(--bg);white-space:nowrap}
+.bubble img.mdimg{max-width:100%;height:auto;border-radius:12px;display:block;margin:8px 0}
+.bubble .imgnote{color:var(--muted);font-style:italic}
 .cursor::after{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--brand);margin-inline-start:6px;animation:pulse 1s infinite}
 @keyframes pulse{0%,100%{opacity:.25}50%{opacity:1}}
 .actions{display:flex;gap:2px;margin-top:6px}
@@ -112,6 +114,20 @@ a{color:var(--brand)}
 .send:disabled{opacity:.35}
 .send.stop{background:var(--danger)}
 .hint{text-align:center;font-size:11px;color:var(--muted);margin-top:6px}
+.attach{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;flex:none;color:var(--muted)}
+.attach:active,.attach:hover{background:var(--bg);color:var(--text)}
+.attach svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.composer .stack{max-width:780px;margin:0 auto}
+.tray{display:none;gap:8px;flex-wrap:wrap;padding:0 4px 8px}
+.tray.has{display:flex}
+.att{position:relative;display:flex;align-items:center;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:4px 8px 4px 4px;max-width:200px;font-size:12px}
+.att img{width:44px;height:44px;object-fit:cover;border-radius:8px;flex:none}
+.att .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:left}
+.att .x{width:22px;height:22px;border-radius:50%;background:var(--bg);color:var(--muted);display:grid;place-items:center;flex:none;font-size:12px}
+.atts{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.atts img{max-width:150px;max-height:150px;border-radius:12px;object-fit:cover}
+.atts .chipf{background:rgba(127,127,165,.2);border-radius:10px;padding:3px 10px;font-size:12px;direction:ltr}
+.toast{position:fixed;inset-inline:16px;bottom:calc(90px + env(safe-area-inset-bottom));margin:0 auto;max-width:420px;background:var(--text);color:var(--bg);padding:10px 14px;border-radius:12px;font-size:13px;z-index:80;text-align:center}
 
 /* ---- الإعدادات ---- */
 .sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:flex-end;justify-content:center;z-index:60}
