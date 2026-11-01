@@ -135,14 +135,17 @@ f.onload = async () => {
       results.advancedKept = opts.indexOf("gemini") >= 0 && opts.indexOf("groq") >= 0;
       $("closeSettings").click(); await sleep(300);
       // وضع الرسم
-      results.drawVisible = !$("draw").hidden;
-      $("draw").click(); results.drawOn = $("draw").classList.contains("on");
+      $("attach").click();
+      results.menuOpen = !$("addMenu").hidden;
+      results.menuItems = d.querySelectorAll("#addMenu [data-add]").length === 3 && !$("addDraw").hidden;
+      d.querySelector('[data-add="draw"]').click();
+      results.drawOn = !!d.querySelector("#tray .att.mode") && $("addMenu").hidden;
       await ask("ارسم لي قطة تلبس نظارات");
       const gi = d.querySelector(".msg.bot:last-child img.gen");
       results.imageShown = !!gi && gi.src.indexOf("data:image/png;base64,") === 0;
       const li = await fetch("/api/_lastimg").then(r => r.json());
       results.promptSent = !!li && typeof li.prompt === "string" && li.prompt.length > 3 && li.prompt.length <= 500;
-      results.modeResets = !$("draw").classList.contains("on");
+      results.modeResets = !d.querySelector("#tray .att.mode");
       const sv = JSON.parse(localStorage.getItem("nma.chats")), gm = sv[0].messages.filter(m => m.genImage)[0];
       results.persistSmallOnly = !!gm && !gm.genImage.data && !!gm.genImage.small;
       results.regenImage = !!d.querySelector('.msg.bot:last-child [data-act="regen"]');
@@ -150,6 +153,31 @@ f.onload = async () => {
       await until(() => $("send").classList.contains("stop"), 1500);
       await until(() => !$("send").classList.contains("stop"), 8000);
       results.regenKeepsImage = !!d.querySelector(".msg.bot:last-child img.gen");
+      // الكاميرا
+      results.camAttr = $("cam").getAttribute("capture") === "environment";
+      const cv2 = d.createElement("canvas"); cv2.width = 800; cv2.height = 600; cv2.getContext("2d").fillRect(0, 0, 800, 600);
+      const cb = await new Promise(r => cv2.toBlob(r, "image/jpeg"));
+      const dt2 = new w.DataTransfer(); dt2.items.add(new w.File([cb], "cam.jpg", { type: "image/jpeg" }));
+      $("cam").files = dt2.files; $("cam").dispatchEvent(new w.Event("change"));
+      await until(() => d.querySelectorAll("#tray .att").length === 1, 4000);
+      results.cameraAttached = d.querySelectorAll("#tray .att img").length === 1;
+      d.querySelector("#tray .att .x").click();
+      results.cameraRemovable = d.querySelectorAll("#tray .att").length === 0;
+      // الرد الصوتي التلقائي + الحوار الصوتي
+      spoken.length = 0;
+      $("voiceBtn").click();
+      results.voiceOn = $("voiceBtn").classList.contains("on") && JSON.parse(localStorage.getItem("nma.settings")).autoSpeak === true;
+      await ask("اشرح لي الذكاء الاصطناعي"); await sleep(150);
+      results.autoSpoke = spoken.length > 0 && !spoken.some(u => /[*#`|]|base64/.test(u.text));
+      spoken.length = 0;
+      $("mic").click(); await until(() => $("mic").classList.contains("rec"), 2000);
+      $("mic").click();
+      await until(() => Array.from(d.querySelectorAll(".msg.user .bubble")).some(b => /مرحبا من الصوت/.test(b.textContent)), 5000);
+      await until(() => !$("send").classList.contains("stop"), 8000); await sleep(150);
+      results.voiceChatAutoSent = Array.from(d.querySelectorAll(".msg.user .bubble")).some(b => /مرحبا من الصوت/.test(b.textContent)) && $("input").value === "";
+      results.voiceChatSpoke = spoken.length > 0;
+      $("voiceBtn").click();
+      results.voiceOff = !$("voiceBtn").classList.contains("on");
     }
     if (S === "onboarding") {
       results.setupCard = !!d.querySelector(".setup");

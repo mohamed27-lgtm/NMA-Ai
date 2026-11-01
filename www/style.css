@@ -164,3 +164,10 @@ a{color:var(--brand)}
   .chips{grid-template-columns:1fr}
   .welcome{margin-top:3vh}
 }
+
+.addmenu{display:grid;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:6px;margin:0 0 8px;width:max-content;max-width:100%}
+.addmenu[hidden]{display:none}
+.addmenu button{text-align:start;padding:10px 14px;border-radius:10px;font-size:14px}
+.addmenu button:hover,.addmenu button:active{background:var(--bg)}
+#voiceBtn.on{background:var(--brand);color:#fff}
+.att.mode .nm{direction:rtl;text-align:start}

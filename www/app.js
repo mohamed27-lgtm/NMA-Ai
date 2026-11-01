@@ -14,6 +14,7 @@
     close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
     mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
     palette: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.6-2.1-.4-1.1.3-2.4 1.6-2.4H17a4 4 0 0 0 4-4C21 6.9 17 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/></svg>',
+    volume: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
     clip: '<svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-8"/></svg>'
   };
 
@@ -259,7 +260,7 @@
     bubble.classList.add("cursor"); scrollDown(true);
     controller = new AbortController(); setBusy(true);
 
-    var raf = 0;
+    var raf = 0, aborted = false;
     function paint() { raf = 0; bubble.innerHTML = md(bot.content); scrollDown(); bubble.classList.add("cursor"); }
     var base = c.messages.slice(0, -1).filter(function (m) { return (m.content || (m.attachments && m.attachments.length)) && !(m.role === "assistant" && m.error && !m.content); }).slice(-30);
     var lastUsers = []; base.forEach(function (m, i) { if (m.role === "user") lastUsers.push(i); });
@@ -285,19 +286,20 @@
         onToken: function (t) { bot.content += t; if (!raf) raf = requestAnimationFrame(paint); }
       });
     } catch (e) {
-      if (e && e.name === "AbortError") { /* أوقفه المستخدم: نحتفظ بما وصل */ }
+      if (e && e.name === "AbortError") { aborted = true; /* أوقفه المستخدم: نحتفظ بما وصل */ }
       else bot.error = { kind: e.kind || "bad", message: e.message || "حدث خطأ غير متوقع." };
     } finally {
       if (raf) cancelAnimationFrame(raf);
       setBusy(false); controller = null;
       if (!bot.content && !bot.error) c.messages.pop();   // أوقفه المستخدم قبل أي رد
       c.updated = Date.now(); saveChats(); render();
+      if (settings.autoSpeak && !aborted && bot.content && !bot.error && window.speechSynthesis) speakText(bot.content, null);
     }
   }
 
   async function send(text) {
     text = (text == null ? $("input").value : text).trim();
-    var atts = pending.slice();
+    var atts = pending.slice(); stopSpeak();
     if ((!text && !atts.length) || busy) return;
     if (!isReady()) { openSettings(); return; }
     var c = cur();
@@ -317,7 +319,12 @@
     setTimeout(function () { t.remove(); }, 3500);
   }
   function renderTray() {
-    var tr = $("tray"); tr.innerHTML = ""; tr.classList.toggle("has", pending.length > 0);
+    var tr = $("tray"); tr.innerHTML = ""; tr.classList.toggle("has", pending.length > 0 || drawMode);
+    if (drawMode) {
+      var dm = document.createElement("div"); dm.className = "att mode"; dm.innerHTML = '<span class="nm"></span><button class="x" type="button" aria-label="إلغاء">✕</button>';
+      dm.querySelector(".nm").textContent = "🎨 وضع الرسم"; dm.querySelector(".x").onclick = function () { drawMode = false; updateDraw(); };
+      tr.appendChild(dm);
+    }
     pending.forEach(function (a, i) {
       var d = document.createElement("div"); d.className = "att";
       if (a.kind === "image") { var im = document.createElement("img"); im.src = a.thumb; im.alt = ""; d.appendChild(im); }
@@ -368,9 +375,18 @@
     }
     renderTray();
   }
-  $("attach").innerHTML = ICON.clip;
-  $("attach").onclick = function () { if (!busy) $("file").click(); };
-  $("file").onchange = function () { var fs = Array.prototype.slice.call(this.files); this.value = ""; addFiles(fs); };
+  $("attach").innerHTML = ICON.plus;
+  function closeAddMenu() { $("addMenu").hidden = true; }
+  $("attach").onclick = function (e) { e.stopPropagation(); if (busy) return; $("addDraw").hidden = settings.provider !== "nma"; $("addMenu").hidden = !$("addMenu").hidden; };
+  document.addEventListener("click", function (e) { if (!e.target.closest("#addMenu")) closeAddMenu(); });
+  $("addMenu").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-add]"); if (!b) return; closeAddMenu();
+    if (b.dataset.add === "cam") $("cam").click();
+    else if (b.dataset.add === "file") $("file").click();
+    else if (b.dataset.add === "draw") { drawMode = true; updateDraw(); toast("وضع الرسم: اكتب وصف الصورة ثم أرسل."); input.focus(); }
+  });
+  function pickFiles() { var fs = Array.prototype.slice.call(this.files); this.value = ""; addFiles(fs); }
+  $("file").onchange = pickFiles; $("cam").onchange = pickFiles;
 
   /* ---------- قراءة الرد بصوت عالٍ ---------- */
   var speakBtn = null;
@@ -379,19 +395,32 @@
       .replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm, " ").replace(/[|*_`#>~]/g, " ").replace(/\s+/g, " ").trim();
   }
   function stopSpeak() { try { window.speechSynthesis.cancel(); } catch (e) {} if (speakBtn) { speakBtn.textContent = "🔊 استماع"; speakBtn = null; } }
-  function toggleSpeak(text, btn) {
-    var wasThis = speakBtn === btn; stopSpeak(); if (wasThis) return;
+  function speakText(text, btn) {
     var txt = plainText(text); if (!txt) return;
     var ar = (txt.match(/[\u0600-\u06FF]/g) || []).length > txt.length / 4;
     var chunks = txt.match(/[^.!؟?؛\n،,]{1,180}[.!؟?؛\n،,]?|\S+/g) || [txt];
-    speakBtn = btn; btn.textContent = "⏹ إيقاف";
+    speakBtn = btn || null; if (btn) btn.textContent = "⏹ إيقاف";
     chunks.forEach(function (c, i) {
       var u = new SpeechSynthesisUtterance(c); u.lang = ar ? "ar-SA" : "en-US";
-      if (i === chunks.length - 1) u.onend = function () { if (speakBtn === btn) stopSpeak(); };
-      u.onerror = function () { if (speakBtn === btn) stopSpeak(); };
+      if (i === chunks.length - 1) u.onend = function () { if (btn && speakBtn === btn) stopSpeak(); };
+      u.onerror = function () { if (btn && speakBtn === btn) stopSpeak(); };
       window.speechSynthesis.speak(u);
     });
   }
+  function toggleSpeak(text, btn) {
+    var wasThis = speakBtn === btn; stopSpeak(); if (wasThis) return;
+    speakText(text, btn);
+  }
+  // الرد الصوتي التلقائي: زر في الشريط العلوي، يُحفظ في الإعدادات
+  function updateVoiceBtn() {
+    var b = $("voiceBtn"), ok = !!window.speechSynthesis;
+    b.hidden = !ok; b.classList.toggle("on", !!settings.autoSpeak); b.setAttribute("aria-pressed", settings.autoSpeak ? "true" : "false");
+  }
+  $("voiceBtn").onclick = function () {
+    settings.autoSpeak = !settings.autoSpeak; saveSettings(); updateVoiceBtn();
+    if (!settings.autoSpeak) stopSpeak();
+    toast(settings.autoSpeak ? "الرد الصوتي مفعّل: سأقرأ لك كل رد. مع 🎤 يصير الحوار صوتيًا بالكامل." : "تم إيقاف الرد الصوتي.");
+  };
 
   /* ---------- الإملاء الصوتي ---------- */
   var rec = null, recChunks = [], recTimer = 0;
@@ -403,6 +432,7 @@
   async function toggleMic() {
     if (busy || micBtn.classList.contains("wait")) return;
     if (rec) { rec.stop(); return; }
+    stopSpeak();
     var stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
     catch (e) { toast("لا يوجد إذن للميكروفون. فعّله من إعدادات الهاتف للتطبيق."); return; }
@@ -419,6 +449,8 @@
         var text = await P.transcribe(cfg(), blob);
         if (!text) toast("لم أسمع كلامًا واضحًا. حاول مرة أخرى.");
         else { input.value = (input.value ? input.value + " " : "") + text; autosize(); input.focus(); }
+        micReset();
+        if (text && settings.autoSpeak) { await send(); return; }     // حوار صوتي: يُرسل كلامك تلقائيًا
       } catch (e) { toast(e.message || "تعذّر تحويل الصوت إلى نص."); }
       micReset();
     };
@@ -428,10 +460,8 @@
   micBtn.onclick = toggleMic;
 
   /* ---------- توليد الصور ---------- */
-  var drawMode = false, drawBtn = $("draw");
-  drawBtn.innerHTML = ICON.palette;
-  function updateDraw() { drawBtn.hidden = settings.provider !== "nma"; if (drawBtn.hidden) drawMode = false; drawBtn.classList.toggle("on", drawMode); input.placeholder = drawMode ? "صف الصورة التي تريد رسمها..." : "اكتب رسالتك..."; }
-  drawBtn.onclick = function () { drawMode = !drawMode; updateDraw(); if (drawMode) toast("وضع الرسم: اكتب وصف الصورة ثم أرسل."); };
+  var drawMode = false;
+  function updateDraw() { if (settings.provider !== "nma") drawMode = false; input.placeholder = drawMode ? "صف الصورة التي تريد رسمها..." : "اكتب رسالتك..."; renderTray(); }
   async function shrink(dataUrl, side) {
     var im = await loadImg(dataUrl), k = Math.min(1, side / Math.max(im.naturalWidth, im.naturalHeight));
     var cv = document.createElement("canvas"); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
@@ -551,7 +581,7 @@
   $("saveSettings").onclick = function () {
     readForm(); settings.provider = sel.value;
     settings.system = $("system").value.trim() || DEFAULT_SYSTEM; settings.temp = Number($("temp").value); settings.theme = $("theme").value;
-    saveSettings(); applyTheme(); closeTop(); render(); updateMic(); updateDraw();
+    saveSettings(); applyTheme(); closeTop(); render(); updateMic(); updateDraw(); updateVoiceBtn();
   };
   $("wipe").onclick = function () {
     if (!confirm("سيتم حذف كل المحادثات نهائيًا. متأكد؟")) return;
@@ -560,8 +590,8 @@
 
   /* ---------- بدء التشغيل ---------- */
   $("menuBtn").innerHTML = ICON.menu; $("newChat").innerHTML = ICON.plus; $("openSettings").innerHTML = ICON.gear;
-  $("closeSettings").innerHTML = ICON.close; $("send").innerHTML = ICON.send;
-  applyTheme(); updateMic(); updateDraw();
+  $("closeSettings").innerHTML = ICON.close; $("voiceBtn").innerHTML = ICON.volume; $("send").innerHTML = ICON.send;
+  applyTheme(); updateMic(); updateDraw(); updateVoiceBtn();
   if (!cur()) currentId = null;
   render();
 })();

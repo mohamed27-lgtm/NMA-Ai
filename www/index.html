@@ -24,6 +24,7 @@
     <button class="icon-btn menu-btn" id="menuBtn" aria-label="القائمة"></button>
     <h1 id="title">محادثة جديدة</h1>
     <button class="icon-btn" id="newChat" aria-label="محادثة جديدة"></button>
+    <button class="icon-btn" id="voiceBtn" aria-label="الرد بالصوت" aria-pressed="false"></button>
     <button class="icon-btn" id="openSettings" aria-label="الإعدادات"></button>
   </header>
 
@@ -31,14 +32,19 @@
 
   <footer class="composer">
     <div class="stack">
+      <div class="addmenu" id="addMenu" hidden>
+        <button type="button" data-add="cam">📷 التقاط صورة بالكاميرا</button>
+        <button type="button" data-add="file">🖼️ صورة أو ملف من الهاتف</button>
+        <button type="button" data-add="draw" id="addDraw">🎨 رسم صورة من وصف</button>
+      </div>
       <div class="tray" id="tray"></div>
       <div class="box">
-        <button class="attach" id="attach" type="button" aria-label="إرفاق صورة أو ملف"></button>
+        <button class="attach" id="attach" type="button" aria-label="إضافة"></button>
         <textarea id="input" rows="1" placeholder="اكتب رسالتك..." aria-label="الرسالة"></textarea>
-        <button class="attach" id="draw" type="button" aria-label="وضع رسم الصور" hidden></button>
         <button class="attach" id="mic" type="button" aria-label="إملاء صوتي" hidden></button>
         <button class="send" id="send" aria-label="إرسال"></button>
       </div>
+      <input type="file" id="cam" accept="image/*" capture="environment" hidden>
       <input type="file" id="file" multiple hidden accept="image/*,.txt,.md,.csv,.json,.js,.ts,.py,.html,.css,.xml,.yml,.yaml,.log,.java,.c,.cpp,.cs,.go,.rs,.php,.sql,.sh,.pdf,text/*">
     </div>
     <p class="hint" id="hint"></p>

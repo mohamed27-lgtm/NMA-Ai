@@ -62,13 +62,14 @@ jobs:
       - name: Generate Android project
         run: npx cap add android
 
-      - name: Allow microphone in the Android manifest
+      - name: Allow microphone and camera in the Android manifest
         run: |
           M=android/app/src/main/AndroidManifest.xml
-          for perm in RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
+          for perm in RECORD_AUDIO MODIFY_AUDIO_SETTINGS CAMERA; do
             grep -q "android.permission.$perm" "$M" || sed -i "s#<application#<uses-permission android:name=\"android.permission.$perm\" />\n    <application#" "$M"
           done
-          grep -n "uses-permission" "$M"
+          grep -q "android.hardware.camera" "$M" || sed -i 's#<application#<uses-feature android:name="android.hardware.camera" android:required="false" />\n    <application#' "$M"
+          grep -n "uses-permission\|uses-feature" "$M"
 
       - name: Sync web assets
         run: npx cap sync android
