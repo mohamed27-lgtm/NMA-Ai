@@ -45,11 +45,11 @@ a{color:var(--brand)}
 .icon-btn svg,.send svg,.tool svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 
 /* ---- الشعار والصورة الرمزية ---- */
-.logo{width:32px;height:32px;border-radius:50%;background:#0a1738 url(logo.png) center/cover no-repeat;flex:none;box-shadow:0 0 0 1px color-mix(in srgb,var(--brand) 30%,transparent)}
+.logo{width:36px;height:36px;background:url(mark.svg) center/contain no-repeat;flex:none}
 .wm{font-weight:700;letter-spacing:.2px;direction:ltr;unicode-bidi:isolate}.wm span{font-weight:400;opacity:.6}
 .i{width:1.2em;height:1.2em;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:-.22em;flex:none}
 .avatar{width:34px;height:34px;border-radius:50%;background:var(--grad);color:var(--on-brand);display:grid;place-items:center;font-weight:700;font-size:15px;flex:none}
-.avatar.brandimg{background:#0a1738 url(logo.png) center/cover no-repeat}
+.avatar.brandimg{background:url(mark.svg) center/contain no-repeat;border-radius:0}
 .avatar.lg{width:46px;height:46px;font-size:19px}
 
 /* ---- الشريط الجانبي ---- */
@@ -128,7 +128,7 @@ a{color:var(--brand)}
 
 /* ---- الترحيب ---- */
 .welcome{text-align:center;margin:10vh auto 0;max-width:620px;padding:0 6px}
-.welcome .logo{width:68px;height:68px;margin:0 auto 18px}
+.welcome .logo{width:96px;height:96px;margin:0 auto 10px}
 .welcome h2{font-family:var(--serif);font-size:30px;font-weight:500;margin-bottom:6px;line-height:1.4}
 .welcome p{color:var(--muted);margin-bottom:26px}
 .chips{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -229,7 +229,7 @@ button.row:hover{background:var(--side)}
 .auth{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:calc(7vh + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom))}
 .auth-card{width:100%;max-width:400px;text-align:center}
 .auth-logo{display:flex;justify-content:center;margin-bottom:20px}
-.auth-logo .logo{width:72px;height:72px}
+.auth-logo .logo{width:96px;height:96px}
 .auth h1{font-family:var(--serif);font-size:30px;font-weight:500;line-height:1.35;margin-bottom:6px}
 .auth-sub{color:var(--muted);margin-bottom:26px}
 .auth form{display:grid;gap:14px;text-align:start}
