@@ -244,7 +244,7 @@
     }
     if (!busy && !m.loading && (m.content || m.error || m.genImage)) {
       var a = document.createElement("div"); a.className = "actions";
-      if (m.content) a.innerHTML = actBtn("copy", "copy", "نسخ") + (navigator.share ? actBtn("share", "share", "مشاركة") : "") + (window.speechSynthesis ? actBtn("speak", "volume", "استماع") : "")
+      if (m.content) a.innerHTML = actBtn("copy", "copy", "نسخ") + (canShare() ? actBtn("share", "share", "مشاركة") : "") + (ttsOK() ? actBtn("speak", "volume", "استماع") : "")
         + actBtn("up", "up", "رد جيد", m.fb === "up") + actBtn("down", "down", "رد غير جيد", m.fb === "down");
       if (isLast) a.innerHTML += actBtn("regen", "refresh", "إعادة التوليد");
       extra.appendChild(a);
@@ -333,7 +333,7 @@
       if (!bot.content && !bot.error) c.messages.pop();   // أوقفه المستخدم قبل أي رد
       c.updated = Date.now(); saveChats(); render();
       if (bot.error && bot.error.kind === "verify") showVerify(); else if (bot.error && bot.error.kind === "session") sessionExpired();
-      if (settings.autoSpeak && !aborted && bot.content && !bot.error && window.speechSynthesis) speakText(bot.content, null);
+      if (settings.autoSpeak && !aborted && bot.content && !bot.error && ttsOK()) speakText(bot.content, null);
     }
   }
 
@@ -438,12 +438,31 @@
     return cleanFakeImages(t).replace(/```[\s\S]*?(```|$)/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
       .replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm, " ").replace(/[|*_`#>~]/g, " ").replace(/\s+/g, " ").trim();
   }
-  function stopSpeak() { try { window.speechSynthesis.cancel(); } catch (e) {} if (speakBtn) { setAct(speakBtn, "volume", "استماع"); speakBtn.classList.remove("on"); speakBtn = null; } }
+  // النطق: محرك الهاتف عبر إضافة Capacitor (متوفر دائمًا في التطبيق)، وإلا speechSynthesis في المتصفح
+  function plug(n) { var P = window.Capacitor && window.Capacitor.Plugins; return P && P[n] || null; }
+  function nativeTTS() { var t = plug("TextToSpeech"); return t && t.speak ? t : null; }
+  function ttsOK() { return !!(nativeTTS() || window.speechSynthesis); }
+  function canShare() { var sh = plug("Share"); return !!((sh && sh.share) || navigator.share); }
+  var speakToken = 0;
+  function stopSpeak() {
+    speakToken++;
+    try { var N = nativeTTS(); if (N) N.stop(); else if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* لا شيء */ }
+    if (speakBtn) { setAct(speakBtn, "volume", "استماع"); speakBtn.classList.remove("on"); speakBtn = null; }
+  }
   function speakText(text, btn) {
     var txt = plainText(text); if (!txt) return;
     var ar = (txt.match(/[\u0600-\u06FF]/g) || []).length > txt.length / 4;
     var chunks = txt.match(/[^.!؟?؛\n،,]{1,180}[.!؟?؛\n،,]?|\S+/g) || [txt];
     speakBtn = btn || null; if (btn) { setAct(btn, "stop", "إيقاف"); btn.classList.add("on"); }
+    var tk = ++speakToken, N = nativeTTS();
+    if (N) {
+      (async function () {
+        try { for (var i = 0; i < chunks.length; i++) { if (tk !== speakToken) return; await N.speak({ text: chunks[i], lang: ar ? "ar-SA" : "en-US", rate: 1.0, pitch: 1.0, volume: 1.0, category: "ambient" }); } }
+        catch (e) { if (tk === speakToken) toast("تعذّر تشغيل الصوت. فعّل محرك النطق (Text-to-speech) من إعدادات الهاتف."); }
+        if (tk === speakToken && btn && speakBtn === btn) stopSpeak();
+      })();
+      return;
+    }
     chunks.forEach(function (c, i) {
       var u = new SpeechSynthesisUtterance(c); u.lang = ar ? "ar-SA" : "en-US";
       if (i === chunks.length - 1) u.onend = function () { if (btn && speakBtn === btn) stopSpeak(); };
@@ -457,7 +476,7 @@
   }
   // الرد الصوتي التلقائي: زر في الشريط العلوي، يُحفظ في الإعدادات
   function updateVoiceBtn() {
-    var b = $("voiceBtn"), ok = !!window.speechSynthesis;
+    var b = $("voiceBtn"), ok = ttsOK();
     b.hidden = !ok; b.classList.toggle("on", !!settings.autoSpeak); b.setAttribute("aria-pressed", settings.autoSpeak ? "true" : "false");
     $("autoSpeak").setAttribute("aria-checked", settings.autoSpeak ? "true" : "false");
   }
@@ -626,7 +645,11 @@
     var act = e.target.closest("[data-act]"); if (!act || busy) return;
     var c = cur(), idx = +act.closest(".msg").dataset.idx;
     if (act.dataset.act === "copy") { copyText(c.messages[idx].content); setAct(act, "check", "تم النسخ"); act.classList.add("on"); setTimeout(function () { setAct(act, "copy", "نسخ"); act.classList.remove("on"); }, 1400); }
-    else if (act.dataset.act === "share") { var txt = c.messages[idx].content; try { navigator.share({ text: txt }).catch(function () { /* أُلغيت المشاركة */ }); } catch (e) { copyText(txt); toast("تم نسخ النص."); } }
+    else if (act.dataset.act === "share") {
+      var txt = c.messages[idx].content, sh = plug("Share");
+      try { if (sh && sh.share) sh.share({ text: txt, dialogTitle: "مشاركة الرد" }).catch(function () { /* أُلغيت */ }); else navigator.share({ text: txt }).catch(function () { /* أُلغيت */ }); }
+      catch (e) { copyText(txt); toast("تم نسخ النص."); }
+    }
     else if (act.dataset.act === "up" || act.dataset.act === "down") {
       var m = c.messages[idx], v = act.dataset.act; m.fb = m.fb === v ? undefined : v; saveChats();
       Array.prototype.forEach.call(act.parentNode.querySelectorAll('[data-act="up"],[data-act="down"]'), function (b) { var on = m.fb === b.dataset.act; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });

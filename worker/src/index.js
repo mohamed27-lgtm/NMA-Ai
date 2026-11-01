@@ -58,10 +58,11 @@ function order(env) {
   return names.filter(n => env[UPSTREAMS[n].keyVar]);
 }
 
-async function resolveModel(name, env, vision) {
+// قائمة مرشّحين مرتّبة (حتى 4) بدل نموذج واحد: لكل نموذج حصة مجانية مستقلة، فإن ازدحم أحدها جرّبنا التالي
+async function resolveModels(name, env, vision) {
   const key = vision ? name + ":v" : name;
   const hit = modelCache.get(key);
-  if (hit && Date.now() - hit.at < 3600000) return hit.id;
+  if (hit && Date.now() - hit.at < 3600000) return hit.ids;
   const up0 = UPSTREAMS[name];
   const up = vision ? { ...up0, ...up0.vision } : up0;
   if (vision && !up0.vision) throw Object.assign(new Error("no vision"), { status: 404 });
@@ -71,12 +72,41 @@ async function resolveModel(name, env, vision) {
   let ids = (j.data || j.models || []).map(m => String(m.id || m.name || "").replace(/^models\//, "")).filter(Boolean)
     .filter(id => !HIDE.test(id) && up.accept(id));
   if (up.sortDesc) ids.sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
-  let id = null;
-  for (const re of up.prefer) { id = ids.find(x => re.test(x)); if (id) break; }
-  id = id || ids[0];
-  if (!id) throw Object.assign(new Error("no model"), { status: 404 });
-  modelCache.set(key, { id, at: Date.now() });
-  return id;
+  const out = [];
+  for (const re of up.prefer) for (const id of ids) if (re.test(id) && !out.includes(id)) out.push(id);
+  for (const id of ids) if (!out.includes(id)) out.push(id);
+  if (!out.length) throw Object.assign(new Error("no model"), { status: 404 });
+  const top = out.slice(0, 4);
+  modelCache.set(key, { ids: top, at: Date.now() });
+  return top;
+}
+
+/* Cloudflare Workers AI كمزوّد احتياطي (بلا مفتاح خارجي): يضمن عمل الصور والمحادثة حتى لو ازدحمت الخدمات الأخرى. */
+const CF_MODELS = { vision: ["@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/meta/llama-3.2-11b-vision-instruct"], text: ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct"] };
+function cfToOpenAI(stream) {
+  const dec = new TextDecoder(), enc = new TextEncoder();
+  let buf = "";
+  const emit = (ctl, tok) => ctl.enqueue(enc.encode("data: " + JSON.stringify({ choices: [{ delta: { content: tok } }] }) + "\n\n"));
+  const line = (ctl, l) => {
+    l = l.trim(); if (!l.startsWith("data:")) return;
+    const d = l.slice(5).trim(); if (!d || d === "[DONE]") return;
+    try { const j = JSON.parse(d); const t = typeof j.response === "string" ? j.response : (j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content) || ""; if (t) emit(ctl, t); } catch (e) { /* سطر ناقص */ }
+  };
+  return stream.pipeThrough(new TransformStream({
+    transform(chunk, ctl) { buf += dec.decode(chunk, { stream: true }); const parts = buf.split("\n"); buf = parts.pop(); parts.forEach(l => line(ctl, l)); },
+    flush(ctl) { if (buf) line(ctl, buf); ctl.enqueue(enc.encode("data: [DONE]\n\n")); },
+  }));
+}
+async function cfChat(env, vision, messages, temperature, maxTokens) {
+  if (!env.AI) return { error: 0 };
+  let rate = false;
+  for (const model of vision ? CF_MODELS.vision : CF_MODELS.text) {
+    try {
+      const out = await env.AI.run(model, { messages, stream: true, temperature, max_tokens: maxTokens });
+      if (out && typeof out.getReader === "function") return { stream: cfToOpenAI(out), model };
+    } catch (e) { if (/limit|capacity|quota|429|neurons/i.test(String(e && e.message || e))) rate = true; }
+  }
+  return { error: rate ? 429 : 503 };
 }
 
 // يتحقق من الرسائل ويُعيد نسخة منقّاة. المحتوى نص أو مصفوفة أجزاء (نص/صورة data:) لرسائل المستخدم فقط.
@@ -160,6 +190,43 @@ async function generateImage(req, env, ip) {
   }
 }
 
+/* فحص تشخيصي بلا أسرار: حالة كل مزوّد ونماذجه، مع طلب صغير حقيقي (نص وصورة). مقيّد بمرة كل 20 ثانية. */
+let lastDiag = 0;
+const PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+async function diag(env) {
+  if (Date.now() - lastDiag < 20000) return json(429, "انتظر 20 ثانية بين كل فحص.");
+  lastDiag = Date.now();
+  const clean = t => String(t || "").replace(/(AIza|sk-[a-z]*-?|gsk_)[A-Za-z0-9_-]+/g, "***").slice(0, 160);
+  const out = { providers: {}, cloudflare: { ai: !!env.AI } };
+  for (const name of Object.keys(UPSTREAMS)) {
+    const up = UPSTREAMS[name];
+    if (!env[up.keyVar]) { out.providers[name] = { key: false }; continue; }
+    const r = { key: true };
+    for (const vision of [false, true]) {
+      const tag = vision ? "vision" : "text";
+      try {
+        const models = await resolveModels(name, env, vision); r[tag] = { models: models.slice(0, 3) };
+        const content = vision ? [{ type: "text", text: "hi" }, { type: "image_url", image_url: { url: PIXEL } }] : "hi";
+        const res = await fetch(up.base + "/chat/completions", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + env[up.keyVar] },
+          body: JSON.stringify({ model: models[0], messages: [{ role: "user", content }], max_tokens: 5 }) });
+        r[tag].status = res.status;
+        if (!res.ok) { let t = ""; try { t = await res.text(); } catch (e) { /* لا شيء */ } r[tag].error = clean(t); }
+      } catch (e) { r[tag] = { error: clean(e && e.message), status: e && e.status || 0 }; }
+    }
+    out.providers[name] = r;
+  }
+  if (env.AI) {
+    for (const vision of [false, true]) {
+      const tag = vision ? "vision" : "text", model = CF_MODELS[tag][0];
+      try {
+        const content = vision ? [{ type: "text", text: "hi" }, { type: "image_url", image_url: { url: PIXEL } }] : "hi";
+        await env.AI.run(model, { messages: [{ role: "user", content }], max_tokens: 5 }); out.cloudflare[tag] = { model, ok: true };
+      } catch (e) { out.cloudflare[tag] = { model, ok: false, error: clean(e && e.message) }; }
+    }
+  }
+  return new Response(JSON.stringify(out, null, 1), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...CORS } });
+}
+
 export async function handle(req, env) {
   const url = new URL(req.url);
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
@@ -169,6 +236,7 @@ export async function handle(req, env) {
       headers: { "content-type": "application/json", ...CORS },
     });
   }
+  if (url.pathname === "/diag" && req.method === "GET") return diag(env);
   if (url.pathname === "/v1/models" && req.method === "GET") {
     return new Response(JSON.stringify({ data: [{ id: "nma-auto", object: "model" }] }), { headers: { "content-type": "application/json", ...CORS } });
   }
@@ -200,7 +268,7 @@ export async function handle(req, env) {
 
   let providers = order(env);
   if (clean.vision) providers = ["gemini", "groq", "openrouter"].filter(n => providers.includes(n));   // الرؤية: Gemini أولًا
-  if (!providers.length) return json(503, "الخدمة غير مهيأة بعد (لا توجد مفاتيح).");
+  if (!providers.length && !env.AI) return json(503, "الخدمة غير مهيأة بعد (لا توجد مفاتيح).");
 
   const temperature = Math.min(1.5, Math.max(0, typeof body.temperature === "number" ? body.temperature : 0.7));
   const maxTokens = Math.min(LIMITS.maxTokens, Math.max(1, Number(body.max_tokens) || LIMITS.defaultTokens));
@@ -209,29 +277,37 @@ export async function handle(req, env) {
   let sawRate = false;
   for (const name of providers) {
     const up = UPSTREAMS[name];
-    try {
-      const model = await resolveModel(name, env, clean.vision);
-      const res = await fetch(up.base + "/chat/completions", {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: "Bearer " + env[up.keyVar] },
-        body: JSON.stringify({ model, messages, stream: true, temperature, max_tokens: maxTokens }),
-      });
-      if (res.ok) {
-        return new Response(res.body, {
-          status: 200,
-          headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", "x-nma-upstream": name, ...CORS },
+    let models;
+    try { models = await resolveModels(name, env, clean.vision); }
+    catch (e) { if (e && e.status === 429) sawRate = true; continue; }
+    for (const model of models) {
+      try {
+        const res = await fetch(up.base + "/chat/completions", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: "Bearer " + env[up.keyVar] },
+          body: JSON.stringify({ model, messages, stream: true, temperature, max_tokens: maxTokens }),
         });
-      }
-      if (res.status === 429) sawRate = true;
-      if (res.status === 404 || res.status === 400) modelCache.delete(clean.vision ? name + ":v" : name);   // ربما اختفى النموذج: أعد الاختيار لاحقًا
-      try { await res.body.cancel(); } catch (e) { /* تجاهل */ }
-    } catch (e) {
-      if (e && e.status === 429) sawRate = true;
+        if (res.ok) {
+          return new Response(res.body, {
+            status: 200,
+            headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", "x-nma-upstream": name, ...CORS },
+          });
+        }
+        if (res.status === 429) sawRate = true;
+        try { await res.body.cancel(); } catch (e) { /* تجاهل */ }
+        if (res.status === 401 || res.status === 403) break;                     // مفتاح مرفوض: لا فائدة من بقية نماذج هذا المزوّد
+        if (res.status === 404 || res.status === 400) modelCache.delete(clean.vision ? name + ":v" : name);
+      } catch (e) { /* شبكة: جرّب التالي */ }
     }
   }
+  const cf = await cfChat(env, clean.vision, messages, temperature, maxTokens);
+  if (cf.stream) return new Response(cf.stream, { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", "x-nma-upstream": "cloudflare", ...CORS } });
+  if (cf.error === 429) sawRate = true;
   return sawRate
     ? json(429, "الخدمة المجانية مشغولة الآن. حاول بعد دقيقة.", { "retry-after": "60" })
     : json(503, "تعذّر الوصول إلى خدمات الذكاء الاصطناعي مؤقتًا.");
 }
+
+export function resetCaches() { modelCache.clear(); }
 
 export default { fetch: (req, env) => handle(req, env) };

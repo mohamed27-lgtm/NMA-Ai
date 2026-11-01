@@ -67,7 +67,7 @@ f.onload = async () => {
     if (S === "error") {
       await ask("سبب خطأ من فضلك");
       const e = d.querySelector(".errbox");
-      results.errorShown = !!e && /الحد المجاني/.test(e.textContent);
+      results.errorShown = !!e && /مشغولة/.test(e.textContent);
       results.sendRestored = !$("send").classList.contains("stop");
     }
     if (S === "regen") {
@@ -223,6 +223,21 @@ f.onload = async () => {
         await until(() => Array.from(d.querySelectorAll(".msg.user .bubble")).some(b => /مرحبا من الصوت/.test(b.textContent)), 5000);
         results.sendButtonSends = Array.from(d.querySelectorAll(".msg.user .bubble")).some(b => /مرحبا من الصوت/.test(b.textContent)) && $("recBar").hidden;
       }
+    }
+    if (S === "native") {
+      // WebView بلا speechSynthesis ولا navigator.share: نعتمد إضافتي Capacitor
+      Object.defineProperty(w, "speechSynthesis", { value: undefined, configurable: true });
+      const spoken = []; let stopped = 0, shared = null;
+      w.Capacitor = { Plugins: { TextToSpeech: { speak: async o => { spoken.push(o); }, stop: async () => { stopped++; } }, Share: { share: async o => { shared = o; } } } };
+      await ask("اشرح لي الذكاء الاصطناعي");
+      const sp = d.querySelector('[data-act="speak"]'), sh = d.querySelector('[data-act="share"]');
+      results.nativeButtons = !!sp && !!sh;
+      sp.click(); await sleep(300);
+      results.nativeSpoke = spoken.length > 0 && spoken.every(o => o.lang === "ar-SA" && !/[*#`|]|base64/.test(o.text));
+      sh.click(); await sleep(100);
+      results.nativeShared = !!shared && /رد تجريبي/.test(shared.text);
+      $("openSettingsSb").click(); await sleep(300);
+      results.voiceBtnShown = !$("voiceBtn").hidden;
     }
     if (S === "actions") {
       await ask("اشرح لي الذكاء الاصطناعي");

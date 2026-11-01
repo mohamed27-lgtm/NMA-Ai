@@ -114,7 +114,7 @@ http.createServer(async (req, res) => {
     let body = ""; for await (const c of req) body += c;
     const j = JSON.parse(body); lastBody = j;
     const lc = j.messages[j.messages.length - 1].content, last = typeof lc === "string" ? lc : lc.map(p => p.text || "").join(" ");
-    if (/خطأ/.test(last)) { res.writeHead(429, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: "rate" } })); }
+    if (/خطأ/.test(last)) { res.writeHead(429, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: "الخدمة المجانية مشغولة الآن. حاول بعد دقيقة." } })); }
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (let i = 0; i < REPLY.length; i += 14) {
       res.write("data: " + JSON.stringify({ choices: [{ delta: { content: REPLY.slice(i, i + 14) } }] }) + "\n\n");

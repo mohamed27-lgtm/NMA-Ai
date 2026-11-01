@@ -70,12 +70,13 @@
     var s = res.status;
     if (cfg && cfg.provider === "nma" && s === 403 && /فعّل بريدك/.test(msg)) return new ApiError("verify", msg, s);
     if (cfg && cfg.provider === "nma" && s === 401) return new ApiError("session", "انتهت جلستك. سجّل الدخول من جديد.", s);
+    if (cfg && cfg.provider === "nma" && s === 429) return new ApiError("rate", msg || "الخدمة مشغولة الآن. حاول بعد دقيقة.", s);
     if (cfg && cfg.provider === "nma" && s !== 429 && s < 500 && msg) return new ApiError(s === 413 ? "bad" : "bad", msg, s);
     if (s === 401 || s === 403 || (s === 400 && /api key|api_key|invalid key/i.test(msg)))
       return new ApiError("auth", "المفتاح غير صالح أو لا يملك الصلاحية. تحقق منه في الإعدادات.", s);
     if (s === 402) return new ApiError("quota", "رصيد الحساب غير كافٍ لهذا النموذج. جرّب نموذجًا مجانيًا.", s);
     if (s === 404) return new ApiError("model", "النموذج غير موجود أو غير متاح لحسابك. اختر نموذجًا آخر من الإعدادات.", s);
-    if (s === 429) return new ApiError("rate", "تجاوزت الحد المجاني المؤقت. انتظر قليلًا أو بدّل النموذج.", s);
+    if (s === 429) return new ApiError("rate", "الخدمة مشغولة الآن. حاول بعد دقيقة.", s);
     if (s >= 500) return new ApiError("server", "خطأ مؤقت في خادم المزوّد. حاول بعد قليل.", s);
     return new ApiError("bad", msg ? "رفض المزوّد الطلب: " + msg : "فشل الطلب (" + s + ").", s);
   }

@@ -25,5 +25,8 @@ if 'android:scheme="nmaai"' not in s:
     i = s.index("</activity>")
     s = s[:i] + flt + s[i:]
 
+if "android.intent.action.TTS_SERVICE" not in s:       # أندرويد 11+: السماح برؤية محرك النطق
+    s = s.replace("<application", "<queries>\n        <intent><action android:name=\"android.intent.action.TTS_SERVICE\" /></intent>\n    </queries>\n    <application", 1)
+
 open(path, "w", encoding="utf-8").write(s)
 print("manifest patched")

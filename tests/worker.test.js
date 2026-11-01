@@ -6,6 +6,8 @@ const { pathToFileURL } = require("url");
 const calls = [];
 let googleReply = () => new Response("{}", { status: 400 });
 let behavior = {};
+const modelsSeen = [];
+let modelCache0 = () => {};
 const nodeCrypto = require("crypto");
 const PID = "nma-test", FBENV = { FIREBASE_PROJECT_ID: PID, FIREBASE_API_KEY: "AIza_FBKEY" };
 const kp = nodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 }), kp2 = nodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -53,7 +55,7 @@ async function t(name, fn) {
 }
 
 (async () => {
-  const { handle } = await import(pathToFileURL(path.join(__dirname, "..", "worker", "src", "index.js")).href);
+  const { handle, resetCaches } = await import(pathToFileURL(path.join(__dirname, "..", "worker", "src", "index.js")).href);
   console.log("اختبارات الخادم الوسيط:");
 
   await t("CORS preflight و /health و /v1/models (نموذج افتراضي واحد)", async () => {
@@ -281,6 +283,40 @@ async function t(name, fn) {
     assert.ok((await (await get("/auth/google/callback?code=abc&state=" + encodeURIComponent(state))).text()).includes("error=firebase"));
     r = await handle(new Request("https://proxy.test/auth/google/start?challenge=" + challenge, { headers: { "cf-connecting-ip": "5.4.4.4" } }), { ...ENV, ...FBENV });
     assert.ok((await r.text()).includes("error=disabled"));
+  });
+
+  await t("نماذج متعددة: يجرّب النموذج التالي في نفس المزوّد عند 429، ثم Cloudflare AI كاحتياط للصور", async () => {
+    modelsSeen.length = 0; resetCaches();
+    behavior = { gemini: { models: ["gemini-flash-latest", "gemini-2.0-flash", "gemini-2.5-flash"], chat: b => { modelsSeen.push(b.model); return b.model === "gemini-flash-latest" ? new Response("{}", { status: 429 }) : sse("من النموذج الثاني"); } } };
+    const img = [{ role: "user", content: [{ type: "text", text: "ما هذا؟" }, { type: "image_url", image_url: { url: "data:image/png;base64,QUJD" } }] }];
+    let r = await handle(req({ messages: img }), { GEMINI_API_KEY: "g" });
+    assert.strictEqual(r.status, 200); assert.ok((await r.text()).includes("من النموذج الثاني"));
+    assert.strictEqual(modelsSeen[0], "gemini-flash-latest"); assert.ok(modelsSeen.length >= 2);
+    // كل المزوّدين مشغولون -> Cloudflare AI (بصيغة OpenAI)
+    resetCaches();
+    behavior = { gemini: { models: ["gemini-2.5-flash"], chat: () => new Response("{}", { status: 429 }) } };
+    let aiCall = null;
+    const AI = { run: async (model, args) => { aiCall = { model, args }; return new ReadableStream({ start(c) { const e = new TextEncoder(); c.enqueue(e.encode('data: {"response":"أرى "}\n\ndata: {"resp')); c.enqueue(e.encode('onse":"قطة"}\n\ndata: [DONE]\n\n')); c.close(); } }); } };
+    r = await handle(req({ messages: img }), { GEMINI_API_KEY: "g", AI });
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.headers.get("x-nma-upstream"), "cloudflare");
+    const txt = await r.text(); const got = [...txt.matchAll(/"content":"([^"]*)"/g)].map(m => m[1]).join("");
+    assert.strictEqual(got, "أرى قطة"); assert.ok(txt.includes("[DONE]")); assert.ok(/llama-4-scout/.test(aiCall.model));
+    assert.ok(Array.isArray(aiCall.args.messages[0].content));                       // الصورة تصل بصيغة أجزاء
+    // لا Cloudflare ولا مزوّد -> 429 عند الازدحام
+    r = await handle(req({ messages: img }), { GEMINI_API_KEY: "g" });
+    assert.strictEqual(r.status, 429);
+    // فشل Cloudflare بحد -> 429
+    r = await handle(req({ messages: msgs }), { AI: { run: async () => { throw new Error("daily neurons limit"); } } });
+    assert.strictEqual(r.status, 429);
+  });
+
+  await t("/diag: حالة المزوّدين بلا مفاتيح في الرد", async () => {
+    behavior = { groq: { models: ["openai/gpt-oss-120b"], chat: () => sse("ok") } };
+    const r = await handle(req(null, "7.1.1.1", "GET", "/diag"), ENV);
+    const txt = await r.text(); assert.strictEqual(r.status, 200);
+    const j = JSON.parse(txt); assert.strictEqual(j.providers.groq.key, true); assert.strictEqual(j.providers.groq.text.status, 200);
+    for (const k of Object.values(ENV)) assert.ok(!txt.includes(k));
+    assert.strictEqual((await handle(req(null, "7.1.1.2", "GET", "/diag"), ENV)).status, 429);   // مقيّد بالزمن
   });
 
   await t("حد الاستخدام: أكثر من 20 طلبًا في الدقيقة من نفس العنوان -> 429، وعنوان آخر غير متأثر", async () => {
