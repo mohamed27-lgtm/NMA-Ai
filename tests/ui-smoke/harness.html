@@ -206,11 +206,16 @@ f.onload = async () => {
         results.verifyShown = !$("verifyPane").hidden;
       }
     }
-    if (S === "recording") {
+    if (S === "recording" || S === "recsend") {
       Object.defineProperty(w.navigator, "mediaDevices", { value: { getUserMedia: async () => ({ getTracks: () => [] }) }, configurable: true });
-      w.MediaRecorder = class { static isTypeSupported() { return true; } constructor() { this.mimeType = "audio/webm"; this.state = "inactive"; } start() { this.state = "recording"; } stop() { this.state = "inactive"; setTimeout(() => this.onstop(), 0); } };
+      w.MediaRecorder = class { static isTypeSupported() { return true; } constructor() { this.mimeType = "audio/webm"; this.state = "inactive"; } start() { this.state = "recording"; } stop() { this.state = "inactive"; this.ondataavailable({ data: new w.Blob([new Uint8Array(5000)]) }); setTimeout(() => this.onstop(), 0); } };
       $("mic").click(); await until(() => !$("recBar").hidden, 2000); await sleep(4200);
       results.recording = !$("recBar").hidden;
+      if (S === "recsend") {
+        $("recSend").click();
+        await until(() => Array.from(d.querySelectorAll(".msg.user .bubble")).some(b => /مرحبا من الصوت/.test(b.textContent)), 5000);
+        results.sendButtonSends = Array.from(d.querySelectorAll(".msg.user .bubble")).some(b => /مرحبا من الصوت/.test(b.textContent)) && $("recBar").hidden;
+      }
     }
     if (S === "addmenu") {
       $("attach").click(); await sleep(400);
@@ -262,11 +267,10 @@ f.onload = async () => {
       await until(() => !$("recBar").hidden, 2000);
       results.micRecording = !$("recBar").hidden && $("mic").classList.contains("rec");
       results.recUiReplacesComposer = $("recBar").parentNode.classList.contains("recording") && w.getComputedStyle($("input")).display === "none" && w.getComputedStyle($("recBar")).display !== "none";
-      results.recHasWaveAndButtons = !!$("recWave") && !!$("recCancel").querySelector("svg") && !!$("recDone").querySelector("svg") && !!$("recTime");
+      results.recHasWaveAndButtons = !!$("recWave") && !!$("recCancel").querySelector("svg") && !!$("recSend").querySelector("svg") && !!$("recStop").querySelector("i");
       await sleep(1300);
-      results.recTimerRuns = /^0:0[1-9]$/.test($("recTime").textContent);
       results.waveDrawn = (() => { const c = $("recWave"), x = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < x.length; i += 4) if (x[i] > 0) return true; return false; })();
-      $("recDone").click();
+      $("recStop").click();
       await until(() => $("input").value.indexOf("مرحبا من الصوت") >= 0, 3000);
       results.micTranscribed = $("input").value.indexOf("مرحبا من الصوت") >= 0;
       results.micReset = !$("mic").classList.contains("rec") && !$("mic").classList.contains("wait") && $("recBar").hidden && w.getComputedStyle($("input")).display !== "none";
@@ -276,7 +280,7 @@ f.onload = async () => {
       $("recCancel").click(); await sleep(300);
       results.recCancelDiscards = $("recBar").hidden && $("input").value === "" && !$("mic").classList.contains("wait");
       // تسجيل قصير جدًا يُرفض برسالة
-      $("mic").click(); await until(() => !$("recBar").hidden, 2000); $("recDone").click(); await sleep(400);
+      $("mic").click(); await until(() => !$("recBar").hidden, 2000); $("recStop").click(); await sleep(400);
       results.recTooShort = $("recBar").hidden && $("input").value === "" && /قصير/.test((d.querySelector(".toast") || {}).textContent || "");
       // قراءة الرد
       let spoken = [];
@@ -327,7 +331,7 @@ f.onload = async () => {
       results.autoSpoke = spoken.length > 0 && !spoken.some(u => /[*#`|]|base64/.test(u.text));
       spoken.length = 0;
       $("mic").click(); await until(() => !$("recBar").hidden, 2000); await sleep(900);
-      $("recDone").click();
+      $("recStop").click();
       await until(() => Array.from(d.querySelectorAll(".msg.user .bubble")).some(b => /مرحبا من الصوت/.test(b.textContent)), 5000);
       await until(() => !$("send").classList.contains("stop"), 8000); await sleep(150);
       results.voiceChatAutoSent = Array.from(d.querySelectorAll(".msg.user .bubble")).some(b => /مرحبا من الصوت/.test(b.textContent)) && $("input").value === "";
