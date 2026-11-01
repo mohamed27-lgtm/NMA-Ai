@@ -162,6 +162,23 @@ async function t(name, fn) {
     assert.strictEqual((await handle(aud("audio/webm", 5000), ENV)).status, 429);
   });
 
+  await t("الرسم: يستدعي FLUX ويُرجع base64، ويرفض الفارغ والطويل، ويحدّ المعدّل، ويعالج الأخطاء", async () => {
+    let args;
+    const ai = { run: async (m, a) => { args = { m, a }; return { image: "QUJD" }; } };
+    const post = (b, ip, env) => handle(new Request("https://proxy.test/v1/images/generations", { method: "POST", headers: { "cf-connecting-ip": ip, "content-type": "application/json" }, body: JSON.stringify(b) }), env || { ...ENV, AI: ai });
+    let r = await post({ prompt: "a red cat" }, "4.4.4.1");
+    assert.strictEqual(r.status, 200); assert.deepStrictEqual(await r.json(), { image: "QUJD", mime: "image/jpeg" });
+    assert.ok(/flux-1-schnell/.test(args.m)); assert.strictEqual(args.a.prompt, "a red cat");
+    assert.strictEqual((await post({ prompt: " " }, "4.4.4.2")).status, 400);
+    assert.strictEqual((await post({ prompt: "x".repeat(601) }, "4.4.4.3")).status, 413);
+    assert.strictEqual((await post({ prompt: "x" }, "4.4.4.4", ENV)).status, 503);
+    assert.strictEqual((await post({ prompt: "x" }, "4.4.4.5", { AI: { run: async () => { throw new Error("NSFW content flagged"); } } })).status, 400);
+    assert.strictEqual((await post({ prompt: "x" }, "4.4.4.6", { AI: { run: async () => { throw new Error("daily neurons limit"); } } })).status, 429);
+    assert.strictEqual((await post({ prompt: "x" }, "4.4.4.7", { AI: { run: async () => ({}) } })).status, 503);
+    let last; for (let i = 0; i < 5; i++) last = await post({ prompt: "x" }, "4.4.4.9");
+    assert.strictEqual(last.status, 429);
+  });
+
   await t("حد الاستخدام: أكثر من 20 طلبًا في الدقيقة من نفس العنوان -> 429، وعنوان آخر غير متأثر", async () => {
     behavior = { groq: { models: ["openai/gpt-oss-120b"], chat: () => sse("ok") } };
     const env1 = { GROQ_API_KEY: "k" };

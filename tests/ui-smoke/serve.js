@@ -22,7 +22,7 @@ const REPLY = [
   "English line: *works* in mixed text <b>not bold</b>.\n",
 ].join("");
 
-let lastBody = null;
+let lastBody = null, lastImg = null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 http.createServer(async (req, res) => {
@@ -36,6 +36,12 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { "content-type": "application/json" });
     return res.end(JSON.stringify({ text: n > 800 ? "مرحبا من الصوت" : "" }));
   }
+  if (url.pathname === "/api/v1/images/generations" && req.method === "POST") {
+    let b = ""; for await (const c of req) b += c; lastImg = JSON.parse(b);
+    res.writeHead(200, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ image: "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC", mime: "image/png" }));
+  }
+  if (url.pathname === "/api/_lastimg") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(lastImg)); }
   if (url.pathname === "/api/_last") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(lastBody)); }
   if (url.pathname === "/api/v1/chat/completions" && req.method === "POST") {
     let body = ""; for await (const c of req) body += c;

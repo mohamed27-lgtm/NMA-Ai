@@ -120,6 +120,8 @@ a{color:var(--brand)}
 .attach[hidden]{display:none}
 .attach.rec{background:var(--danger);color:#fff;animation:pulse 1s infinite}
 .attach.wait{opacity:.5}
+.attach.on{background:var(--brand);color:#fff}
+.bubble img.gen{width:100%;max-width:420px;border-radius:14px;display:block;margin:0 0 8px}
 .composer .stack{max-width:780px;margin:0 auto}
 .tray{display:none;gap:8px;flex-wrap:wrap;padding:0 4px 8px}
 .tray.has{display:flex}

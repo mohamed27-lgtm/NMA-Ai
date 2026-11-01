@@ -133,6 +133,23 @@ f.onload = async () => {
       results.keyHidden = $("keyRow").style.display === "none" && $("modelRow").style.display === "none";
       const opts = Array.from($("provider").options).map(o => o.value);
       results.advancedKept = opts.indexOf("gemini") >= 0 && opts.indexOf("groq") >= 0;
+      $("closeSettings").click(); await sleep(300);
+      // وضع الرسم
+      results.drawVisible = !$("draw").hidden;
+      $("draw").click(); results.drawOn = $("draw").classList.contains("on");
+      await ask("ارسم لي قطة تلبس نظارات");
+      const gi = d.querySelector(".msg.bot:last-child img.gen");
+      results.imageShown = !!gi && gi.src.indexOf("data:image/png;base64,") === 0;
+      const li = await fetch("/api/_lastimg").then(r => r.json());
+      results.promptSent = !!li && typeof li.prompt === "string" && li.prompt.length > 3 && li.prompt.length <= 500;
+      results.modeResets = !$("draw").classList.contains("on");
+      const sv = JSON.parse(localStorage.getItem("nma.chats")), gm = sv[0].messages.filter(m => m.genImage)[0];
+      results.persistSmallOnly = !!gm && !gm.genImage.data && !!gm.genImage.small;
+      results.regenImage = !!d.querySelector('.msg.bot:last-child [data-act="regen"]');
+      d.querySelector('.msg.bot:last-child [data-act="regen"]').click();
+      await until(() => $("send").classList.contains("stop"), 1500);
+      await until(() => !$("send").classList.contains("stop"), 8000);
+      results.regenKeepsImage = !!d.querySelector(".msg.bot:last-child img.gen");
     }
     if (S === "onboarding") {
       results.setupCard = !!d.querySelector(".setup");

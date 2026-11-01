@@ -32,8 +32,9 @@ const UPSTREAMS = {
 };
 
 const LIMITS = { perMinute: 20, maxMessages: 60, maxChars: 64000, maxTokens: 2000, defaultTokens: 1500,
-  maxAudioBytes: 2500000, maxImages: 3, maxImageChars: 1500000, maxTotalImageChars: 4000000 };
+  maxAudioBytes: 2500000, maxPrompt: 600, imagesPerMinute: 4, maxImages: 3, maxImageChars: 1500000, maxTotalImageChars: 4000000 };
 const IMG_URL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+\/=]+$/;
+const imgHits = new Map();
 const hits = new Map();          // ip -> [timestamps]  (على مستوى النسخة الواحدة من الـ Worker)
 const modelCache = new Map();    // provider -> { id, at }
 
@@ -135,6 +136,29 @@ async function transcribe(req, env) {
   return status === 429 ? json(429, "الخدمة مشغولة الآن. حاول بعد دقيقة.", { "retry-after": "60" }) : json(503, "تعذّر تحويل الصوت إلى نص مؤقتًا.");
 }
 
+// توليد صور بـ Cloudflare Workers AI (FLUX schnell). الجسم: {prompt}. الرد: {image: base64, mime}
+async function generateImage(req, env) {
+  const ip = req.headers.get("cf-connecting-ip") || "unknown", now = Date.now();
+  const arr = (imgHits.get(ip) || []).filter(t => now - t < 60000); arr.push(now); imgHits.set(ip, arr);
+  if (imgHits.size > 5000) for (const [k, v] of imgHits) if (now - v[v.length - 1] > 60000) imgHits.delete(k);
+  if (arr.length > LIMITS.imagesPerMinute) return json(429, "طلبات رسم كثيرة. انتظر قليلًا.", { "retry-after": "30" });
+  if (!env.AI) return json(503, "خدمة توليد الصور غير مفعّلة.");
+  let body; try { body = await req.json(); } catch (e) { return json(400, "الجسم ليس JSON صالحًا."); }
+  const prompt = body && typeof body.prompt === "string" ? body.prompt.trim() : "";
+  if (!prompt) return json(400, "أرسل وصف الصورة prompt.");
+  if (prompt.length > LIMITS.maxPrompt) return json(413, "الوصف طويل جدًا.");
+  try {
+    const out = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt, steps: 4 });
+    if (!out || typeof out.image !== "string" || !out.image) return json(503, "لم تُرجع الخدمة صورة. جرّب وصفًا آخر.");
+    return new Response(JSON.stringify({ image: out.image, mime: "image/jpeg" }), { headers: { "content-type": "application/json", ...CORS } });
+  } catch (e) {
+    const m = String(e && e.message || e);
+    if (/nsfw|flagged|safety/i.test(m)) return json(400, "رفضت الخدمة هذا الوصف. جرّب صياغة أخرى.");
+    if (/limit|quota|capacity|neurons|429/i.test(m)) return json(429, "انتهى الحد المجاني لتوليد الصور اليوم. حاول لاحقًا.");
+    return json(503, "تعذّر توليد الصورة مؤقتًا.");
+  }
+}
+
 export async function handle(req, env) {
   const url = new URL(req.url);
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
@@ -147,6 +171,7 @@ export async function handle(req, env) {
   if (url.pathname === "/v1/models" && req.method === "GET") {
     return new Response(JSON.stringify({ data: [{ id: "nma-auto", object: "model" }] }), { headers: { "content-type": "application/json", ...CORS } });
   }
+  if (url.pathname === "/v1/images/generations" && req.method === "POST") return generateImage(req, env);
   if (url.pathname === "/v1/audio/transcriptions" && req.method === "POST") return transcribe(req, env);
   if (url.pathname !== "/v1/chat/completions" || req.method !== "POST") return json(404, "المسار غير موجود.");
 

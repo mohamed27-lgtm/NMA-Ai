@@ -235,7 +235,19 @@
     return String(j.text || "").trim();
   }
 
-  var api = { transcribe: transcribe, PROVIDERS: PROVIDERS, ApiError: ApiError, listModels: listModels, streamChat: streamChat, pickDefault: pickDefault };
+  /* ---------- توليد صورة (الخدمة المدمجة فقط) ---------- */
+  async function generateImage(cfg, prompt, signal) {
+    if (cfg.provider !== "nma") throw new ApiError("bad", "توليد الصور متاح مع الخدمة المدمجة فقط.");
+    var res;
+    try { res = await fetch(baseOf(cfg).replace(/\/v1$/, "") + "/v1/images/generations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: prompt }), signal: signal }); }
+    catch (e) { throw wrapNetwork(e); }
+    if (!res.ok) throw await failFromResponse(res);
+    var j = await res.json();
+    if (!j.image) throw new ApiError("empty", "لم تُرجع الخدمة صورة. جرّب وصفًا آخر.");
+    return "data:" + (j.mime || "image/jpeg") + ";base64," + j.image;
+  }
+
+  var api = { generateImage: generateImage, transcribe: transcribe, PROVIDERS: PROVIDERS, ApiError: ApiError, listModels: listModels, streamChat: streamChat, pickDefault: pickDefault };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.NMAProviders = api;
 })(typeof window !== "undefined" ? window : globalThis);

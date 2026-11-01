@@ -13,6 +13,7 @@
     stop: '<svg viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
     close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
     mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+    palette: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.6-2.1-.4-1.1.3-2.4 1.6-2.4H17a4 4 0 0 0 4-4C21 6.9 17 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/></svg>',
     clip: '<svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-8"/></svg>'
   };
 
@@ -23,7 +24,7 @@
   };
   var DEFAULT_SYSTEM = "أنت NMA-Ai، مساعد ذكي ودود ومحترف. أجب بلغة المستخدم، بدقة ووضوح، ونسّق الإجابة بشكل مرتب عند الحاجة (قوائم، أكواد، جداول). إن لم تكن متأكدًا من معلومة فقل ذلك بصراحة.";
   // قاعدة ثابتة تُضاف عند الطلب (لا تظهر في الإعدادات ولا يعدّلها المستخدم)
-  var IMAGE_RULE = "قواعد ثابتة: لا تستطيع رسم الصور أو توليدها الآن، ولا تُخرج أبدًا روابط صور مختلقة أو نص base64 أو data:image. إن طُلب منك رسم صورة فاعتذر باختصار واعرض وصفًا نصيًا أو فكرة للتصميم. يمكنك تحليل الصور والملفات النصية التي يرسلها المستخدم نفسه ووصفها والإجابة عنها.";
+  var IMAGE_RULE = "قواعد ثابتة: لا تستطيع رسم الصور داخل المحادثة النصية، ولا تُخرج أبدًا روابط صور مختلقة أو نص base64 أو data:image. إن طُلب منك رسم صورة فأخبر المستخدم أن يضغط زر 🎨 (وضع الرسم) في شريط الكتابة ثم يكتب وصف الصورة. يمكنك تحليل الصور والملفات النصية التي يرسلها المستخدم نفسه ووصفها والإجابة عنها.";
   var MAX_ATT = 4, MAX_TEXT = 15000;
   var pending = [];
   // عنوان الخادم الوسيط: يُحقن عند البناء في config.js (ويمكن تجاوزه محليًا بـ localStorage للتجارب)
@@ -51,6 +52,7 @@
   function persistable() {
     return chats.map(function (c) {
       return Object.assign({}, c, { messages: c.messages.map(function (m) {
+        if (m.genImage || m.loading) { var g = Object.assign({}, m); delete g.loading; if (g.genImage) g.genImage = { prompt: g.genImage.prompt, small: g.genImage.small }; return g; }
         if (!m.attachments) return m;
         return Object.assign({}, m, { attachments: m.attachments.map(function (a) {
           return a.kind === "image" ? { kind: "image", mime: a.mime, thumb: a.thumb, name: a.name } : a;
@@ -185,7 +187,12 @@
   }
 
   function fillBot(n, m, isLast) {
-    n.querySelector(".bubble").innerHTML = m.content ? md(m.content) : "";
+    var bub = n.querySelector(".bubble");
+    bub.innerHTML = m.loading ? "🎨 جارٍ رسم الصورة…" : m.content ? md(m.content) : "";
+    if (m.loading) bub.classList.add("cursor");
+    if (m.genImage && (m.genImage.data || m.genImage.small)) {
+      var gi = document.createElement("img"); gi.className = "gen"; gi.alt = m.genImage.prompt || "صورة"; gi.src = m.genImage.data || m.genImage.small; bub.insertBefore(gi, bub.firstChild);
+    }
     var extra = n.querySelector(".extra"); extra.innerHTML = "";
     if (m.error) {
       var b = document.createElement("div"); b.className = "errbox"; b.textContent = m.error.message;
@@ -194,7 +201,7 @@
       }
       extra.appendChild(b);
     }
-    if (!busy && (m.content || m.error)) {
+    if (!busy && !m.loading && (m.content || m.error || m.genImage)) {
       var a = document.createElement("div"); a.className = "actions";
       if (m.content) a.innerHTML = '<button data-act="copy">نسخ</button>' + (window.speechSynthesis ? '<button data-act="speak">🔊 استماع</button>' : "");
       if (isLast) a.innerHTML += '<button data-act="regen">إعادة التوليد</button>';
@@ -301,7 +308,7 @@
     c.messages.push(um);
     pending = []; renderTray();
     $("input").value = ""; autosize(); saveChats();
-    await generate();
+    if (drawMode && text && !atts.length) { drawMode = false; updateDraw(); await draw(text); } else await generate();
   }
 
   /* ---------- المرفقات ---------- */
@@ -420,6 +427,46 @@
   }
   micBtn.onclick = toggleMic;
 
+  /* ---------- توليد الصور ---------- */
+  var drawMode = false, drawBtn = $("draw");
+  drawBtn.innerHTML = ICON.palette;
+  function updateDraw() { drawBtn.hidden = settings.provider !== "nma"; if (drawBtn.hidden) drawMode = false; drawBtn.classList.toggle("on", drawMode); input.placeholder = drawMode ? "صف الصورة التي تريد رسمها..." : "اكتب رسالتك..."; }
+  drawBtn.onclick = function () { drawMode = !drawMode; updateDraw(); if (drawMode) toast("وضع الرسم: اكتب وصف الصورة ثم أرسل."); };
+  async function shrink(dataUrl, side) {
+    var im = await loadImg(dataUrl), k = Math.min(1, side / Math.max(im.naturalWidth, im.naturalHeight));
+    var cv = document.createElement("canvas"); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
+    cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height); return cv.toDataURL("image/jpeg", 0.72);
+  }
+  // الوصف بالعربية يُترجم إلى إنجليزية موجزة لأن نموذج الرسم أفضل بها
+  async function englishPrompt(text, signal) {
+    if (!/[\u0600-\u06FF]/.test(text)) return text;
+    var out = "";
+    try {
+      await P.streamChat(cfg(), { system: "Rewrite the user's request as one concise, vivid English prompt for an image generator (max 50 words). Output ONLY the prompt, no quotes or explanations.", temperature: 0.4, messages: [{ role: "user", content: text }], signal: signal, onToken: function (t) { out += t; } });
+    } catch (e) { if (e && e.name === "AbortError") throw e; }
+    out = out.trim().replace(/^["'“]+|["'”]+$/g, "");
+    return out.length > 3 ? out.slice(0, 500) : text;
+  }
+  async function draw(text) {
+    var c = cur(); if (!isReady()) { openSettings(); return; }
+    var bot = { role: "assistant", content: "", loading: true }; c.messages.push(bot);
+    var th = $("thread"); th.innerHTML = ""; c.messages.forEach(function (m, i) { th.appendChild(msgNode(m, i, false)); });
+    scrollDown(true); controller = new AbortController(); setBusy(true);
+    try {
+      var ep = await englishPrompt(text, controller.signal);
+      var url = await P.generateImage(cfg(), ep, controller.signal);
+      var small = await shrink(url, 512).catch(function () { return url; });
+      bot.genImage = { prompt: text, data: url, small: small };
+      bot.content = "🎨 " + text;
+    } catch (e) {
+      if (!(e && e.name === "AbortError")) bot.error = { kind: e.kind || "bad", message: e.message || "تعذّر توليد الصورة." };
+    } finally {
+      bot.loading = false; setBusy(false); controller = null;
+      if (!bot.genImage && !bot.error) c.messages.pop();
+      c.updated = Date.now(); saveChats(); render();
+    }
+  }
+
   /* ---------- الأحداث ---------- */
   var input = $("input");
   function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 170) + "px"; }
@@ -439,7 +486,10 @@
     var c = cur(), idx = +act.closest(".msg").dataset.idx;
     if (act.dataset.act === "copy") { copyText(c.messages[idx].content); act.textContent = "تم ✓"; setTimeout(function () { act.textContent = "نسخ"; }, 1300); }
     else if (act.dataset.act === "speak") toggleSpeak(c.messages[idx].content, act);
-    else if (act.dataset.act === "regen") { c.messages.splice(idx); saveChats(); generate(); }
+    else if (act.dataset.act === "regen") {
+      var gm = c.messages[idx]; c.messages.splice(idx); saveChats();
+      if (gm && gm.genImage && gm.genImage.prompt) draw(gm.genImage.prompt); else generate();
+    }
   });
 
   function copyText(t) {
@@ -501,7 +551,7 @@
   $("saveSettings").onclick = function () {
     readForm(); settings.provider = sel.value;
     settings.system = $("system").value.trim() || DEFAULT_SYSTEM; settings.temp = Number($("temp").value); settings.theme = $("theme").value;
-    saveSettings(); applyTheme(); closeTop(); render(); updateMic();
+    saveSettings(); applyTheme(); closeTop(); render(); updateMic(); updateDraw();
   };
   $("wipe").onclick = function () {
     if (!confirm("سيتم حذف كل المحادثات نهائيًا. متأكد؟")) return;
@@ -511,7 +561,7 @@
   /* ---------- بدء التشغيل ---------- */
   $("menuBtn").innerHTML = ICON.menu; $("newChat").innerHTML = ICON.plus; $("openSettings").innerHTML = ICON.gear;
   $("closeSettings").innerHTML = ICON.close; $("send").innerHTML = ICON.send;
-  applyTheme(); updateMic();
+  applyTheme(); updateMic(); updateDraw();
   if (!cur()) currentId = null;
   render();
 })();
