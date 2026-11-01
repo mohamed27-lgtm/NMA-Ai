@@ -18,6 +18,8 @@ jobs:
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@v4
 
@@ -60,7 +62,7 @@ jobs:
           OUT=$(npx --yes wrangler@4 deploy 2>&1 | tee /dev/stderr)
           URL=$(printf '%s' "$OUT" | grep -o 'https://[A-Za-z0-9.-]*\.workers\.dev' | head -1)
           if [ -z "$URL" ]; then echo "::error::تعذّر استخراج عنوان الـ Worker من ناتج wrangler"; exit 1; fi
-          for k in GROQ_API_KEY GEMINI_API_KEY OPENROUTER_API_KEY; do
+          for k in GROQ_API_KEY GEMINI_API_KEY OPENROUTER_API_KEY GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
             v="${!k:-}"
             if [ -n "$v" ]; then printf '%s' "$v" | npx --yes wrangler@4 secret put "$k" >/dev/null; echo "secret $k set"; fi
           done
@@ -76,14 +78,10 @@ jobs:
       - name: Generate Android project
         run: npx cap add android
 
-      - name: Allow microphone and camera in the Android manifest
+      - name: Patch Android manifest (microphone, camera, Google sign-in deep link)
         run: |
-          M=android/app/src/main/AndroidManifest.xml
-          for perm in RECORD_AUDIO MODIFY_AUDIO_SETTINGS CAMERA; do
-            grep -q "android.permission.$perm" "$M" || sed -i "s#<application#<uses-permission android:name=\"android.permission.$perm\" />\n    <application#" "$M"
-          done
-          grep -q "android.hardware.camera" "$M" || sed -i 's#<application#<uses-feature android:name="android.hardware.camera" android:required="false" />\n    <application#' "$M"
-          grep -n "uses-permission\|uses-feature" "$M"
+          python3 scripts/patch-manifest.py android/app/src/main/AndroidManifest.xml
+          grep -n "uses-permission\|uses-feature\|nmaai" android/app/src/main/AndroidManifest.xml
 
       - name: Sync web assets
         run: npx cap sync android

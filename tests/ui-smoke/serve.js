@@ -28,7 +28,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/api/_authmode") { authMode = url.searchParams.get("on") === "1"; res.writeHead(200); return res.end("ok"); }
-  if (url.pathname === "/api/health") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ ok: true, service: "mock", providers: 3, auth: authMode })); }
+  if (url.pathname === "/api/health") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ ok: true, service: "mock", providers: 3, auth: authMode, google: authMode })); }
   const bearer = (req.headers["authorization"] || "").replace(/^Bearer\s+/i, "");
   const J = (code, obj) => { res.writeHead(code, { "content-type": "application/json" }); return res.end(JSON.stringify(obj)); };
   if (url.pathname.startsWith("/api/auth/")) {
@@ -37,8 +37,11 @@ http.createServer(async (req, res) => {
     const mkUser = email => ({ id: "u-" + email, email, name: b.name || "علي أحمد" });
     if (act === "signup") return b.email === "taken@x.com" ? J(409, { error: { message: "هذا البريد مسجّل مسبقًا. سجّل الدخول." } }) : J(201, { token: "tok-" + b.email, user: mkUser(b.email) });
     if (act === "login") return b.password === "wrong-pass" ? J(401, { error: { message: "البريد أو كلمة المرور غير صحيحة." } }) : J(200, { token: "tok-" + b.email, user: mkUser(b.email) });
+    if (act === "google/exchange") return b.code && b.verifier && b.verifier.length === 43 ? J(200, { token: "tok-g@x.com", user: { id: "u-g@x.com", email: "g@x.com", name: "سارة", google: true } }) : J(401, { error: { message: "انتهت صلاحية رمز الدخول. حاول مرة أخرى." } });
+    if (act === "profile") return bearer.startsWith("tok-") ? J(200, { user: { id: "u-" + bearer.slice(4), email: bearer.slice(4), name: b.name, google: bearer === "tok-g@x.com" } }) : J(401, { error: { message: "انتهت الجلسة" } });
+    if (act === "me" && bearer === "tok-g@x.com") return J(200, { user: { id: "u-g@x.com", email: "g@x.com", name: "سارة", google: true } });
     if (act === "me") return bearer.startsWith("tok-") ? J(200, { user: { id: "u-" + bearer.slice(4), email: bearer.slice(4), name: "علي أحمد" } }) : J(401, { error: { message: "انتهت الجلسة" } });
-    if (act === "delete") return !bearer.startsWith("tok-") ? J(401, { error: { message: "انتهت الجلسة" } }) : b.password === "pass-1234" ? J(200, { ok: true }) : J(403, { error: { message: "كلمة المرور غير صحيحة." } });
+    if (act === "delete") return !bearer.startsWith("tok-") ? J(401, { error: { message: "انتهت الجلسة" } }) : (b.password === "pass-1234" || (b.confirm === true && bearer === "tok-g@x.com")) ? J(200, { ok: true }) : J(403, { error: { message: "كلمة المرور غير صحيحة." } });
     return J(404, { error: { message: "no" } });
   }
   const protectedPath = /^\/api\/v1\/(chat\/completions|images\/generations|audio\/transcriptions)$/.test(url.pathname);

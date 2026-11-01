@@ -2,13 +2,15 @@
   "name": "nma-ai",
   "version": "1.0.0",
   "private": true,
-  "description": "NMA-Ai: محلل مشاعر عربي يعمل دون إنترنت على أندرويد",
+  "description": "NMA-Ai: مساعد ذكي بالعربية لأندرويد",
   "scripts": {
     "sync": "cap sync android"
   },
   "dependencies": {
     "@capacitor/android": "^6.2.0",
     "@capacitor/cli": "^6.2.0",
-    "@capacitor/core": "^6.2.0"
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/app": "^6.0.0",
+    "@capacitor/browser": "^6.0.0"
   }
 }

@@ -70,12 +70,17 @@
           <span class="avatar lg" id="accAvatar" aria-hidden="true">؟</span>
           <div class="ucol"><b id="accName"></b><small id="accEmail" dir="ltr"></small></div>
         </div>
-        <div class="row-btns">
-          <button class="btn ghost" id="logout" type="button">تسجيل الخروج</button>
-          <button class="btn danger" id="deleteAcc" type="button">حذف الحساب</button>
+        <div class="field">
+          <label for="nameEdit">الاسم</label>
+          <div class="with-btn"><input id="nameEdit" maxlength="60" autocomplete="name"><button class="btn ghost" id="nameSave" type="button">حفظ</button></div>
+          <small id="nameStatus"></small>
+        </div>
+        <div class="list">
+          <button class="row" id="logout" type="button"><span>تسجيل الخروج</span></button>
+          <button class="row danger" id="deleteAcc" type="button"><span>حذف الحساب</span></button>
         </div>
         <div class="del-box" id="delBox" hidden>
-          <p>سيُحذف حسابك نهائيًا، وتُمسح المحادثات من هذا الجهاز. أدخل كلمة المرور للتأكيد.</p>
+          <p id="delText">سيُحذف حسابك نهائيًا، وتُمسح المحادثات من هذا الجهاز. أدخل كلمة المرور للتأكيد.</p>
           <input id="delPass" type="password" dir="ltr" autocomplete="current-password" placeholder="كلمة المرور">
           <div class="auth-err" id="delErr" role="alert" hidden></div>
           <div class="row-btns"><button class="btn ghost" id="delCancel" type="button">إلغاء</button><button class="btn danger solid" id="delGo" type="button">حذف نهائيًا</button></div>
@@ -83,58 +88,50 @@
       </section>
 
       <section class="group">
-        <h3>المساعد</h3>
+        <h3>التخصيص</h3>
         <div class="field">
-          <label for="system">تعليمات المساعد (الشخصية)</label>
-          <textarea id="system" rows="4"></textarea>
+          <label for="about">ما الذي تريد أن يعرفه المساعد عنك؟</label>
+          <textarea id="about" rows="3" maxlength="600" placeholder="مثال: أنا طالب هندسة، أفضّل الإجابات المختصرة مع أمثلة عملية."></textarea>
         </div>
         <div class="field">
-          <label for="temp">الإبداعية: <b id="tempVal"></b></label>
-          <input id="temp" type="range" min="0" max="1.5" step="0.1">
+          <label for="tone">أسلوب الرد</label>
+          <select id="tone">
+            <option value="">افتراضي</option>
+            <option value="concise">مختصر ومباشر</option>
+            <option value="detailed">مفصّل مع أمثلة</option>
+            <option value="friendly">ودود وبسيط</option>
+            <option value="formal">رسمي</option>
+          </select>
         </div>
       </section>
 
       <section class="group">
-        <h3>المظهر</h3>
-        <div class="field">
-          <label for="theme">السمة</label>
-          <select id="theme"><option value="auto">تلقائي</option><option value="light">فاتح</option><option value="dark">داكن</option></select>
+        <h3>عام</h3>
+        <div class="row static">
+          <span>السمة</span>
+          <div class="seg" id="themeSeg" role="radiogroup" aria-label="السمة">
+            <button type="button" role="radio" data-theme="auto">تلقائي</button>
+            <button type="button" role="radio" data-theme="light">فاتح</button>
+            <button type="button" role="radio" data-theme="dark">داكن</button>
+          </div>
+        </div>
+        <div class="row static">
+          <div class="rt"><span>قراءة الردود بصوت</span><small>يقرأ المساعد كل رد تلقائيًا</small></div>
+          <button class="switch" id="autoSpeak" type="button" role="switch" aria-checked="false" aria-label="قراءة الردود بصوت"><i></i></button>
         </div>
       </section>
 
-      <details class="group adv" id="adv">
-        <summary>إعدادات متقدمة (مزوّد بمفتاحك الخاص)</summary>
-        <div class="field">
-          <label for="provider">مزوّد النموذج</label>
-          <select id="provider"></select>
-          <small id="providerNote"></small>
-        </div>
-        <div class="field" id="baseRow">
-          <label for="baseUrl">عنوان الخادم</label>
-          <input id="baseUrl" dir="ltr" placeholder="http://192.168.1.5:11434/v1" autocomplete="off" autocapitalize="off" spellcheck="false">
-        </div>
-        <div class="field" id="keyRow">
-          <label for="apiKey">مفتاح API <a id="keyLink" target="_blank" rel="noopener">احصل على مفتاح مجاني ↗</a></label>
-          <div class="with-btn">
-            <input id="apiKey" type="password" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="الصق المفتاح هنا">
-            <button class="btn ghost" id="toggleKey" type="button">إظهار</button>
-          </div>
-          <small>يُحفظ على هاتفك فقط، ويُرسل إلى المزوّد الذي اخترته وحده.</small>
-        </div>
-        <div class="field" id="modelRow">
-          <label for="model">النموذج</label>
-          <div class="with-btn">
-            <input id="model" list="modelList" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="اضغط «اتصال» لجلب القائمة">
-            <button class="btn primary" id="connect" type="button">اتصال</button>
-          </div>
-          <datalist id="modelList"></datalist>
-          <small id="connectStatus"></small>
-        </div>
-      </details>
+      <section class="group">
+        <h3>البيانات</h3>
+        <button class="row danger" id="wipe" type="button"><span>حذف كل المحادثات من هذا الجهاز</span></button>
+      </section>
 
-      <button class="btn danger block" id="wipe" type="button">حذف كل المحادثات من هذا الجهاز</button>
+      <section class="group">
+        <h3>حول</h3>
+        <div class="row static"><span>الإصدار</span><span class="val">1.0</span></div>
+        <p class="note">NMA-Ai مساعد ذكي بالعربية. قد يخطئ، فتحقق من المعلومات المهمة. محادثاتك تُحفظ على جهازك فقط.</p>
+      </section>
     </div>
-    <div class="sheet-foot"><button class="btn primary block" id="saveSettings" type="button">حفظ</button></div>
   </div>
 </section>
 
@@ -146,6 +143,13 @@
     <div id="authBody">
       <h1 id="authTitle">مرحبًا بعودتك</h1>
       <p class="auth-sub" id="authSub">سجّل الدخول لمتابعة محادثاتك.</p>
+      <div id="googleBox" hidden>
+        <button class="btn google block lg" id="googleBtn" type="button">
+          <svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.2.8-4.7l-7.9-6.1C.9 16.4 0 20.1 0 24s.9 7.6 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 12-2.1 16-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.4 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>
+          <span>المتابعة مع Google</span>
+        </button>
+        <div class="or"><span>أو</span></div>
+      </div>
       <form id="authForm" novalidate>
         <label class="f" id="nameRow" hidden><span>الاسم</span>
           <input id="aName" autocomplete="name" maxlength="60" placeholder="كيف تحب أن أناديك؟">

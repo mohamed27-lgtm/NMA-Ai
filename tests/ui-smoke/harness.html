@@ -8,15 +8,12 @@ const S = new URLSearchParams(location.search).get("s") || "chat";
 const THEME = new URLSearchParams(location.search).get("theme") || "auto";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = {};
-const ready = { provider: "custom", theme: THEME, temp: 0.7, system: "x",
-  p: { custom: { key: "", model: "mock-model", baseUrl: location.origin + "/api/v1", models: ["mock-model", "mock-big"] } } };
-
 localStorage.clear();
-if (S === "builtin" || S === "auth") {            // الخدمة المدمجة: لا إعدادات ولا مفاتيح، فقط عنوان الخادم الوسيط
+if (S === "onboarding") localStorage.setItem("nma.settings", JSON.stringify({ theme: THEME }));      // بلا خدمة مضبوطة
+else {                            // الخدمة المدمجة: لا إعدادات ولا مفاتيح، فقط عنوان الخادم الوسيط
   localStorage.setItem("nma.workerUrl", location.origin + "/api");
   localStorage.setItem("nma.settings", JSON.stringify({ theme: THEME }));
-} else if (S !== "onboarding") localStorage.setItem("nma.settings", JSON.stringify(ready));
-else localStorage.setItem("nma.settings", JSON.stringify({ theme: THEME }));
+}
 
 const f = document.getElementById("f");
 fetch("/api/_authmode?on=" + (S === "auth" ? 1 : 0)).then(() => { f.src = "/www/index.html"; });
@@ -52,6 +49,7 @@ f.onload = async () => {
       results.systemRule = await fetch("/api/_last").then(r => r.json()).then(j => /base64/.test(j.messages[0].content));
       results.quote = !!b.querySelector("blockquote");
       results.codeBlock = !!b.querySelector("pre code") && /print\("hi"\)/.test(b.querySelector("pre code").textContent);
+      results.noDevUI = !d.getElementById("provider") && !d.getElementById("apiKey") && !/(مفتاح API|Gemini|Groq|OpenRouter|مزوّد|Ollama)/.test(d.body.textContent);
       results.rawHtmlEscaped = !b.querySelector("b") && /<b>not bold<\/b>/.test(b.textContent);
       results.titleSet = $("title").textContent.indexOf("اشرح") === 0;
       results.sidebarListed = d.querySelectorAll(".chat-item").length === 1;
@@ -99,7 +97,6 @@ f.onload = async () => {
       // إعدادات وحساب
       $("openSettingsSb").click(); await sleep(300);
       results.accountSec = !$("accountSec").hidden && $("accEmail").textContent === "ali@x.com" && $("accName").textContent === "علي أحمد";
-      results.advClosed = !$("adv").open;
       // حذف بكلمة مرور خاطئة
       $("deleteAcc").click();
       $("delPass").value = "nope"; $("delGo").click(); await sleep(300);
@@ -115,6 +112,31 @@ f.onload = async () => {
       fill("", "ali@x.com", "pass-1234"); await submit();
       await until(() => $("auth").hidden, 3000);
       results.loginOk = $("auth").hidden && !!localStorage.getItem("nma.token");
+      // الدخول بـ Google
+      $("openSettingsSb").click(); await sleep(300); $("logout").click(); await sleep(400);
+      results.googleButtonShown = !$("googleBox").hidden;
+      let opened = null; w.open = u => { opened = u; return null; };
+      $("googleBtn").click(); await sleep(300);
+      const gv = JSON.parse(localStorage.getItem("nma.gv") || '""');
+      results.googleStartUrl = !!opened && /\/api\/auth\/google\/start\?challenge=[A-Za-z0-9_-]{43}$/.test(opened) && gv.length === 43;
+      results.verifierNotInUrl = !!opened && opened.indexOf(gv) < 0;
+      w.dispatchEvent(new w.CustomEvent("nma:deeplink", { detail: "nmaai://auth?error=denied" })); await sleep(300);
+      results.googleErrorShown = !$("auth").hidden && /Google/.test($("aErr").textContent);
+      $("googleBtn").click(); await sleep(300);
+      w.dispatchEvent(new w.CustomEvent("nma:deeplink", { detail: "nmaai://auth?code=ABCDEFGHIJKLMNOPQRSTUVWX" }));
+      await until(() => $("auth").hidden, 3000);
+      results.googleLoggedIn = $("auth").hidden && $("sbName").textContent === "سارة" && JSON.parse(localStorage.getItem("nma.token")) === "tok-g@x.com" && JSON.parse(localStorage.getItem("nma.gv") || '""') === "";
+      // الاسم وحذف حساب Google بلا كلمة مرور
+      $("openSettingsSb").click(); await sleep(300);
+      results.googleAccount = !$("accountSec").hidden && $("nameEdit").value === "سارة";
+      $("nameEdit").value = "سارة محمد"; $("nameSave").click(); await sleep(400);
+      results.nameSaved = $("sbName").textContent === "سارة محمد" && /تم الحفظ/.test($("nameStatus").textContent);
+      $("deleteAcc").click();
+      results.noPasswordForGoogle = $("delPass").hidden;
+      $("delGo").click(); await sleep(500);
+      results.googleDeleted = !$("auth").hidden && !JSON.parse(localStorage.getItem("nma.token") || '""');
+      results.afterDeleteSignup = $("authTitle").textContent.indexOf("أنشئ") >= 0; $("aSwitch").click();
+      fill("", "ali@x.com", "pass-1234"); await submit(); await until(() => $("auth").hidden, 3000);
       // انتهاء الجلسة أثناء المحادثة
       localStorage.setItem("nma.token", JSON.stringify("expired")); 
       w.location.reload(); // إعادة تحميل: الرمز منتهٍ -> /auth/me يرفض -> تظهر الشاشة
@@ -183,10 +205,7 @@ f.onload = async () => {
         results.speakArabic = spoken.length > 0 && spoken.every(u => u.lang === "ar-SA") && !spoken.some(u => /[*#`|]|base64/.test(u.text));
         results.speakToggle = sp.textContent.indexOf("إيقاف") >= 0; }
       $("openSettingsSb").click(); await sleep(300);
-      results.providerIsNma = $("provider").value === "nma";
-      results.keyHidden = $("keyRow").style.display === "none" && $("modelRow").style.display === "none";
-      const opts = Array.from($("provider").options).map(o => o.value);
-      results.advancedKept = opts.indexOf("gemini") >= 0 && opts.indexOf("groq") >= 0;
+      results.noProviderUI = !d.getElementById("provider") && !d.getElementById("apiKey") && !d.getElementById("model") && !d.getElementById("connect");
       $("closeSettings").click(); await sleep(300);
       // وضع الرسم
       $("attach").click();
@@ -234,16 +253,31 @@ f.onload = async () => {
       results.voiceOff = !$("voiceBtn").classList.contains("on");
     }
     if (S === "onboarding") {
-      results.setupCard = !!d.querySelector(".setup");
-      results.hint = $("hint").textContent;
+      results.noSetupCard = !d.querySelector(".setup");
+      results.unavailableShown = /غير متاحة/.test(d.querySelector(".welcome").textContent);
+      results.noDevWords = !/(مفتاح API|Gemini|Groq|OpenRouter|مزوّد|Ollama)/.test(d.body.textContent);
     }
     if (S === "settings") {
       $("openSettingsSb").click(); await sleep(300);
       results.sheetOpen = $("settings").classList.contains("open");
-      $("connect").click();
-      await until(() => /تم الاتصال/.test($("connectStatus").textContent), 3000);
-      results.connectOk = /وجدت 2 نموذج/.test($("connectStatus").textContent);   // whisper-x مُستبعد
-      results.modelFilled = $("model").value === "mock-model";
+      results.noAccountWithoutAuth = $("accountSec").hidden;
+      results.noDevControls = !d.getElementById("provider") && !d.getElementById("saveSettings") && !/(مفتاح API|Gemini|Groq|OpenRouter|مزوّد)/.test($("settings").textContent);
+      results.sections = ["التخصيص", "عام", "البيانات", "حول"].every(t => Array.from(d.querySelectorAll("#settings .group > h3")).some(h => h.textContent === t));
+      d.querySelector('#themeSeg [data-theme="dark"]').click();
+      results.themeDark = d.documentElement.getAttribute("data-theme") === "dark" && JSON.parse(localStorage.getItem("nma.settings")).theme === "dark" && d.querySelector('#themeSeg [data-theme="dark"]').getAttribute("aria-checked") === "true";
+      $("autoSpeak").click();
+      results.switchOn = $("autoSpeak").getAttribute("aria-checked") === "true" && JSON.parse(localStorage.getItem("nma.settings")).autoSpeak === true && $("voiceBtn").classList.contains("on");
+      $("about").value = "أنا طالب طب"; $("about").dispatchEvent(new w.Event("input"));
+      $("tone").value = "concise"; $("tone").dispatchEvent(new w.Event("change"));
+      $("closeSettings").click(); await sleep(300);
+      await ask("مرحبا");
+      const j = await fetch("/api/_last").then(r => r.json());
+      results.systemHasPersonalization = /أنا طالب طب/.test(j.messages[0].content) && /مختصرة/.test(j.messages[0].content);
+      $("openSettingsSb").click(); await sleep(300);
+      results.persistedFields = $("about").value === "أنا طالب طب" && $("tone").value === "concise";
+      w.confirm = () => true; $("wipe").click(); await sleep(300);
+      results.wiped = JSON.parse(localStorage.getItem("nma.chats")).length === 0 && !!d.querySelector(".welcome");
+      $("openSettingsSb").click(); await sleep(300);
       await sleep(200);
     }
     if (S === "sidebar") {

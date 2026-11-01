@@ -250,7 +250,7 @@
   }
 
   /* ---------- حسابات الخدمة المدمجة ---------- */
-  var ACCOUNT_PATH = { signup: "/auth/signup", login: "/auth/login", me: "/auth/me", remove: "/auth/delete" };
+  var ACCOUNT_PATH = { signup: "/auth/signup", login: "/auth/login", me: "/auth/me", remove: "/auth/delete", profile: "/auth/profile", googleExchange: "/auth/google/exchange" };
   async function account(cfg, action, body, token) {
     var base = (cfg.baseUrl || "").replace(/\/+$/, "");
     if (!base) throw new ApiError("bad", "الخدمة المدمجة غير مفعّلة في هذه النسخة.");
@@ -262,7 +262,7 @@
     var j = null; try { j = await res.json(); } catch (e) { /* ليس JSON */ }
     if (!res.ok) {
       var msg = (j && j.error && j.error.message) || (res.status >= 500 ? "خطأ مؤقت في الخادم. حاول بعد قليل." : "تعذّر إتمام الطلب.");
-      throw new ApiError(res.status === 401 && action === "me" ? "session" : res.status === 429 ? "rate" : res.status >= 500 ? "server" : "bad", msg, res.status);
+      throw new ApiError(res.status === 401 && (action === "me" || action === "profile" || action === "remove") ? "session" : res.status === 429 ? "rate" : res.status >= 500 ? "server" : "bad", msg, res.status);
     }
     return j || {};
   }

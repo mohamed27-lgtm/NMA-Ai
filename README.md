@@ -51,15 +51,24 @@
 - **الخادم الوسيط مفتوح لمن يعرف عنوانه:** أي شخص يستخرج العنوان من التطبيق يستطيع استخدامه. الحماية الحالية: حد 20 طلبًا في الدقيقة لكل عنوان، وسقف لطول المحادثة والرد. الحماية الأقوى (تسجيل دخول أو التحقق من أصالة التطبيق) تُضاف عند الحاجة.
 - النسخة Debug موقّعة بمفتاح تجريبي: مناسبة للتجربة، وغير مخصصة للنشر على Google Play.
 
-## الوضع المتقدم
+## الحسابات وتسجيل الدخول
 
-من **الإعدادات** يمكن للمستخدم المتقدم اختيار Gemini أو Groq أو OpenRouter بمفتاحه الشخصي، أو خادم Ollama/LM Studio على شبكته.
+عند إعطاء رمز Cloudflare صلاحية **Account ← D1 ← Edit** يُنشأ تلقائيًا قاعدة `nma-ai-db` وتُفعَّل الحسابات: تسجيل بالبريد وكلمة المرور (مشفّرة PBKDF2)، وجلسات موقّعة 30 يومًا، وتقييد لمحاولات الدخول. بدون هذه الصلاحية يعمل التطبيق بلا تسجيل دخول.
+
+**الدخول بـ Google (اختياري):**
+1. من https://console.cloud.google.com أنشئ مشروعًا ← **APIs & Services** ← **OAuth consent screen** (External) واملأ الاسم والبريد، ثم **Publish app** (لا يحتاج مراجعة لأن الصلاحيات أساسية).
+2. **Credentials** ← **Create credentials** ← **OAuth client ID** ← النوع **Web application**.
+3. في **Authorized redirect URIs** ضع: `https://<عنوان-الـWorker>/auth/google/callback`
+4. انسخ **Client ID** و**Client secret** كسرّين في GitHub باسم `GOOGLE_CLIENT_ID` و`GOOGLE_CLIENT_SECRET`، ثم شغّل **Build APK**.
+
+الدخول يتم في متصفح النظام (Google تمنعه داخل WebView) ثم يعود إلى التطبيق عبر الرابط العميق `nmaai://auth` برمز لمرة واحدة محمي بـ PKCE.
 
 ## الهيكل
 
 ```
 www/       التطبيق: الواجهة (app.js) + الاتصال بالنماذج (providers.js)
-worker/    الخادم الوسيط (Cloudflare Worker)
+worker/    الخادم الوسيط والحسابات (Cloudflare Worker + D1)
+scripts/   ترقيع Android manifest في CI
 tests/     اختبارات: الاتصال، الخادم الوسيط، والواجهة بمتصفح Chrome
 ml/        تجربة منفصلة: مصنّف مشاعر عربي بـ Python (ليس جزءًا من التطبيق)
 .github/   نشر الخادم الوسيط وبناء APK تلقائيًا

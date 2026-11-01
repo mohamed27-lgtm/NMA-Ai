@@ -165,7 +165,7 @@ export async function handle(req, env) {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
 
   if (url.pathname === "/" || url.pathname === "/health") {
-    return new Response(JSON.stringify({ ok: true, service: "nma-ai-proxy", providers: order(env).length, auth: !!env.DB }), {
+    return new Response(JSON.stringify({ ok: true, service: "nma-ai-proxy", providers: order(env).length, auth: !!env.DB, google: !!(env.DB && env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) }), {
       headers: { "content-type": "application/json", ...CORS },
     });
   }

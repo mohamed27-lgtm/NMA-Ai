@@ -4,6 +4,8 @@ const path = require("path");
 const { pathToFileURL } = require("url");
 
 const calls = [];
+let googleReply = () => new Response("{}", { status: 400 });
+const idToken = claims => "h." + Buffer.from(JSON.stringify(claims)).toString("base64url") + ".s";
 let behavior = {};
 const realFetch = globalThis.fetch;
 
@@ -13,6 +15,7 @@ const modelsOf = ids => new Response(JSON.stringify({ data: ids.map(id => ({ id 
 // المزوّدون الوهميون: behavior[provider] = { models, chat } حيث chat دالة (req) => Response
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url), body = typeof init.body === "string" ? JSON.parse(init.body) : null;
+  if (u.includes("oauth2.googleapis.com/token")) { calls.push({ prov: "google", url: u, form: String(init.body) }); return googleReply(); }
   const prov = u.includes("groq.com") ? "groq" : u.includes("googleapis.com") ? "gemini" : u.includes("openrouter.ai") ? "openrouter" : "?";
   calls.push({ prov, url: u, auth: (init.headers || {}).authorization, body });
   const b = behavior[prov];
@@ -25,13 +28,14 @@ globalThis.fetch = async (url, init = {}) => {
 
 // D1 وهمية بالذاكرة تدعم الاستعلامات التي يستخدمها الخادم فقط
 function fakeDB() {
-  const users = new Map(), meta = new Map();
+  const users = new Map(), meta = new Map(), codes = new Map();
   const stmt = sql => ({
     a: [], bind(...a) { this.a = a; return this; },
     async first() {
       if (sql.includes("FROM meta")) return meta.has(this.a[0]) ? { v: meta.get(this.a[0]) } : null;
       if (sql.includes("WHERE email")) { for (const u of users.values()) if (u.email === this.a[0]) return { ...u }; return null; }
-      if (sql.includes("WHERE id")) { const u = users.get(this.a[0]); return u ? { id: u.id, email: u.email, name: u.name } : null; }
+      if (sql.includes("FROM codes")) { const c = codes.get(this.a[0]); return c ? { ...c } : null; }
+      if (sql.includes("WHERE id")) { const u = users.get(this.a[0]); return u ? { id: u.id, email: u.email, name: u.name, hash: u.hash } : null; }
       throw new Error("sql? " + sql);
     },
     async run() {
@@ -42,11 +46,15 @@ function fakeDB() {
         for (const u of users.values()) if (u.email === email) throw new Error("UNIQUE constraint failed: users.email");
         users.set(id, { id, email, name, salt, hash, created }); return {};
       }
+      if (sql.startsWith("INSERT INTO codes")) { const [code, uid, ch, exp] = this.a; codes.set(code, { code, uid, ch, exp }); return {}; }
+      if (sql.startsWith("DELETE FROM codes WHERE code")) { codes.delete(this.a[0]); return {}; }
+      if (sql.startsWith("DELETE FROM codes WHERE exp")) { for (const [k, v] of codes) if (v.exp < this.a[0]) codes.delete(k); return {}; }
+      if (sql.startsWith("UPDATE users SET name")) { const u = users.get(this.a[1]); if (u) u.name = this.a[0]; return {}; }
       if (sql.startsWith("DELETE FROM users")) { users.delete(this.a[0]); return {}; }
       throw new Error("sql? " + sql);
     },
   });
-  return { users, prepare: stmt, async batch(list) { for (const x of list) await x.run(); return []; } };
+  return { users, codes, prepare: stmt, async batch(list) { for (const x of list) await x.run(); return []; } };
 }
 
 const ENV = { GROQ_API_KEY: "gsk_SECRET1", GEMINI_API_KEY: "AIza_SECRET2", OPENROUTER_API_KEY: "sk-or-SECRET3" };
@@ -257,6 +265,81 @@ async function t(name, fn) {
     assert.strictEqual((await (await handle(req(null, null, "GET", "/health"), ENV)).json()).auth, false);
     assert.strictEqual((await handle(req({ messages: msgs }), ENV)).status, 200);
     assert.strictEqual((await handle(req({}, null, "POST", "/auth/login"), ENV)).status, 404);
+  });
+
+  await t("Google: بدء الدخول، الحالة الموقّعة، الاستبدال بـ PKCE لمرة واحدة، وربط الحساب بنفس البريد", async () => {
+    const DB = fakeDB(), CID = "cid-123.apps.googleusercontent.com";
+    const E = { ...ENV, DB, GOOGLE_CLIENT_ID: CID, GOOGLE_CLIENT_SECRET: "gsecret-XYZ" };
+    const nodeCrypto = require("crypto");
+    const verifier = nodeCrypto.randomBytes(32).toString("base64url"), challenge = nodeCrypto.createHash("sha256").update(verifier).digest("base64url");
+    const get = (path) => handle(new Request("https://proxy.test" + path, { headers: { "cf-connecting-ip": "5.1.1." + (++n0) } }), E);
+    const post = (path, body, token) => handle(new Request("https://proxy.test" + path, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "5.2.2." + (++n0), ...(token ? { authorization: "Bearer " + token } : {}) }, body: JSON.stringify(body) }), E);
+    assert.strictEqual((await (await handle(req(null, null, "GET", "/health"), E)).json()).google, true);
+    assert.strictEqual((await (await handle(req(null, null, "GET", "/health"), { ...ENV, DB })).json()).google, false);
+
+    // بدء الدخول
+    let r = await get("/auth/google/start?challenge=bad"); assert.ok((await r.text()).includes("nmaai://auth?error=bad"));
+    r = await get("/auth/google/start?challenge=" + challenge); assert.strictEqual(r.status, 302);
+    const loc = new URL(r.headers.get("location"));
+    assert.strictEqual(loc.origin + loc.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
+    assert.strictEqual(loc.searchParams.get("client_id"), CID);
+    assert.strictEqual(loc.searchParams.get("redirect_uri"), "https://proxy.test/auth/google/callback");
+    assert.ok(!r.headers.get("location").includes("gsecret"));
+    const state = loc.searchParams.get("state");
+
+    // الرد من Google
+    const claims = { iss: "https://accounts.google.com", aud: CID, email: "Sara@Gmail.com", email_verified: true, name: "سارة" };
+    googleReply = () => new Response(JSON.stringify({ id_token: idToken(claims) }), { status: 200 });
+    r = await get("/auth/google/callback?code=abc&state=" + encodeURIComponent(state));
+    let html = await r.text(); const m = html.match(/nmaai:\/\/auth\?code=([A-Za-z0-9_-]+)/); assert.ok(m, html.slice(0, 300));
+    assert.ok(calls.find(c => c.prov === "google").form.includes("gsecret-XYZ"));      // السر يذهب إلى Google فقط
+    assert.ok(!html.includes("gsecret"));
+    const code = m[1];
+    assert.strictEqual(DB.users.size, 1); assert.strictEqual([...DB.users.values()][0].email, "sara@gmail.com");
+
+    // الاستبدال: verifier خاطئ يُرفض ويُستهلك الرمز، والصحيح يعمل لمرة واحدة فقط
+    assert.strictEqual((await post("/auth/google/exchange", { code, verifier: nodeCrypto.randomBytes(32).toString("base64url") })).status, 401);
+    assert.strictEqual((await post("/auth/google/exchange", { code, verifier })).status, 401);     // استُهلك
+    r = await get("/auth/google/callback?code=abc&state=" + encodeURIComponent(state));
+    const code2 = (await r.text()).match(/code=([A-Za-z0-9_-]+)/)[1];
+    r = await post("/auth/google/exchange", { code: code2, verifier });
+    assert.strictEqual(r.status, 200); const ex = await r.json();
+    assert.strictEqual(ex.user.google, true); assert.strictEqual(ex.user.name, "سارة"); assert.strictEqual(DB.users.size, 1);
+    assert.strictEqual((await post("/auth/google/exchange", { code: code2, verifier })).status, 401);
+    // الجلسة تعمل، ومعلومة google تظهر في /auth/me
+    const me = await (await handle(new Request("https://proxy.test/auth/me", { headers: { authorization: "Bearer " + ex.token, "cf-connecting-ip": "5.3.3.3" } }), E)).json();
+    assert.strictEqual(me.user.google, true);
+
+    // حالة مزوّرة/منتهية، رفض Google، مطالبات غير صالحة
+    assert.ok((await (await get("/auth/google/callback?code=abc&state=s1.x.y")).text()).includes("error=state"));
+    assert.ok((await (await get("/auth/google/callback?error=access_denied")).text()).includes("error=denied"));
+    googleReply = () => new Response(JSON.stringify({ id_token: idToken({ ...claims, email_verified: false }) }), { status: 200 });
+    assert.ok((await (await get("/auth/google/callback?code=abc&state=" + encodeURIComponent(state))).text()).includes("error=claims"));
+    googleReply = () => new Response(JSON.stringify({ id_token: idToken({ ...claims, aud: "other" }) }), { status: 200 });
+    assert.ok((await (await get("/auth/google/callback?code=abc&state=" + encodeURIComponent(state))).text()).includes("error=claims"));
+    googleReply = () => new Response("{}", { status: 400 });
+    assert.ok((await (await get("/auth/google/callback?code=abc&state=" + encodeURIComponent(state))).text()).includes("error=token"));
+
+    // حساب Google لا يدخل بكلمة مرور، وتعديل الاسم، والحذف بالتأكيد
+    let lr = await post("/auth/login", { email: "sara@gmail.com", password: "whatever12" });
+    assert.strictEqual(lr.status, 401); assert.ok((await lr.json()).error.message.includes("Google"));
+    r = await post("/auth/profile", { name: "  سارة   محمد " }, ex.token); assert.strictEqual((await r.json()).user.name, "سارة محمد");
+    assert.strictEqual((await post("/auth/profile", { name: "" }, ex.token)).status, 400);
+    assert.strictEqual((await post("/auth/profile", { name: "x" }, null)).status, 401);
+    assert.strictEqual((await post("/auth/delete", { password: "x" }, ex.token)).status, 403);
+    assert.strictEqual((await post("/auth/delete", { confirm: true }, ex.token)).status, 200);
+    assert.strictEqual(DB.users.size, 0);
+
+    // مستخدم كلمة مرور موجود بنفس البريد: يدخل Google إلى نفس الحساب (لا حساب مكرر)
+    googleReply = () => new Response(JSON.stringify({ id_token: idToken({ ...claims, email: "pw@x.com" }) }), { status: 200 });
+    assert.strictEqual((await post("/auth/signup", { name: "علي", email: "pw@x.com", password: "12345678" })).status, 201);
+    r = await get("/auth/google/callback?code=abc&state=" + encodeURIComponent(state));
+    const code3 = (await r.text()).match(/code=([A-Za-z0-9_-]+)/)[1];
+    const ex3 = await (await post("/auth/google/exchange", { code: code3, verifier })).json();
+    assert.strictEqual(DB.users.size, 1); assert.strictEqual(ex3.user.name, "علي"); assert.strictEqual(ex3.user.google, false);
+    // Google غير مُعدّ: صفحة اعتذار بلا انهيار
+    r = await handle(new Request("https://proxy.test/auth/google/start?challenge=" + challenge, { headers: { "cf-connecting-ip": "5.4.4.4" } }), { ...ENV, DB });
+    assert.ok((await r.text()).includes("error=disabled"));
   });
 
   await t("حد الاستخدام: أكثر من 20 طلبًا في الدقيقة من نفس العنوان -> 429، وعنوان آخر غير متأثر", async () => {

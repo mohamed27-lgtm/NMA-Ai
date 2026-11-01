@@ -33,23 +33,29 @@
     var v = ""; try { v = localStorage.getItem("nma.workerUrl") || ""; } catch (e) {}
     return (v || (window.NMA_CONFIG && window.NMA_CONFIG.workerUrl) || "").trim().replace(/\/+$/, "");
   }
-  var settings = Object.assign({ provider: workerUrl() ? "nma" : "gemini", p: {}, system: DEFAULT_SYSTEM, temp: 0.7, theme: "auto" }, store.get("nma.settings", {}));
+  // الإعدادات التي يراها المستخدم فقط. لا مزوّدين ولا مفاتيح في التطبيق: كل شيء يمر عبر الخدمة المدمجة.
+  var settings = Object.assign({ theme: "auto", about: "", tone: "", autoSpeak: false }, store.get("nma.settings", {}));
+  var TONES = {
+    concise: "اجعل إجاباتك مختصرة ومباشرة.",
+    detailed: "قدّم إجابات مفصّلة مع شرح وأمثلة.",
+    friendly: "استخدم نبرة ودودة وبسيطة.",
+    formal: "استخدم لغة رسمية مهذّبة."
+  };
+  function buildSystem() {
+    var t = DEFAULT_SYSTEM;
+    if (TONES[settings.tone]) t += "\n" + TONES[settings.tone];
+    if (settings.about && settings.about.trim()) t += "\n\nمعلومات عن المستخدم وتفضيلاته (التزم بها دون أن تذكرها صراحة):\n" + settings.about.trim().slice(0, 600);
+    return t + "\n\n" + IMAGE_RULE;
+  }
   var chats = store.get("nma.chats", []);
   var currentId = store.get("nma.current", null);
   var busy = false, controller = null;
   // الحساب: الرمز والمستخدم يُحفظان محليًا. authOn = هل الخادم يشترط تسجيل الدخول؟
   var token = store.get("nma.token", "") || "", user = store.get("nma.user", null), authOn = !!store.get("nma.authOn", false);
 
-  function pcfg(id) { return settings.p[id] || (settings.p[id] = { key: "", model: "", baseUrl: "" }); }
-  function cfg() {
-    if (settings.provider === "nma") return { provider: "nma", apiKey: token, model: "nma-auto", baseUrl: workerUrl() };
-    var c = pcfg(settings.provider); return { provider: settings.provider, apiKey: c.key, model: c.model, baseUrl: c.baseUrl };
-  }
-  function isReady() {
-    var c = cfg();
-    if (settings.provider === "nma") return !!c.baseUrl;
-    return (settings.provider === "custom" ? !!c.baseUrl : !!c.apiKey) && !!c.model;
-  }
+  function cfg() { return { provider: "nma", apiKey: token, model: "nma-auto", baseUrl: workerUrl() }; }
+  function isReady() { return !!workerUrl(); }
+  function unavailable() { toast("الخدمة غير متاحة حاليًا. حاول لاحقًا."); }
   function saveSettings() { store.set("nma.settings", settings); }
   // عند الحفظ نحذف بيانات الصور الكاملة (نُبقي المصغّرة) كي لا يمتلئ تخزين الهاتف
   function persistable() {
@@ -209,9 +215,6 @@
     var extra = n.querySelector(".extra"); extra.innerHTML = "";
     if (m.error) {
       var b = document.createElement("div"); b.className = "errbox"; b.textContent = m.error.message;
-      if (m.error.kind === "auth" || m.error.kind === "model") {
-        var s = document.createElement("button"); s.textContent = "فتح الإعدادات"; s.onclick = openSettings; b.appendChild(s);
-      }
       extra.appendChild(b);
     }
     if (!busy && !m.loading && (m.content || m.error || m.genImage)) {
@@ -238,23 +241,14 @@
   }
   function welcome() {
     var w = document.createElement("div"); w.className = "welcome";
-    if (!isReady()) {
-      w.innerHTML = '<div class="logo"></div><h2>مرحبًا بك في NMA-Ai</h2><p>مساعدك الذكي بالعربية. ابدأ بربط نموذج مجاني في دقيقة واحدة.</p>' +
-        '<div class="setup"><h3>خطوات سريعة</h3><ol><li>افتح الإعدادات واختر مزوّدًا (Gemini الأسرع بداية).</li><li>اضغط «احصل على مفتاح مجاني» والصق المفتاح.</li><li>اضغط «اتصال» ثم «حفظ».</li></ol><button class="btn primary block" id="goSetup">فتح الإعدادات</button></div>';
-      w.querySelector("#goSetup").onclick = openSettings;
-    } else {
-      w.innerHTML = '<div class="logo"></div><h2></h2><p>اسأل عن أي شيء: كتابة، برمجة، دراسة، ترجمة، أفكار...</p><div class="chips"></div>';
-      w.querySelector("h2").textContent = greeting();
-      SUGGESTIONS.forEach(function (s) { var b = document.createElement("button"); b.className = "chip"; b.textContent = s; b.onclick = function () { send(s); }; w.querySelector(".chips").appendChild(b); });
-    }
+    w.innerHTML = '<div class="logo"></div><h2></h2><p></p><div class="chips"></div>';
+    w.querySelector("h2").textContent = greeting();
+    w.querySelector("p").textContent = isReady() ? "اسأل عن أي شيء: كتابة، برمجة، دراسة، ترجمة، أفكار..." : "الخدمة غير متاحة حاليًا. حاول لاحقًا.";
+    if (isReady()) SUGGESTIONS.forEach(function (s) { var b = document.createElement("button"); b.className = "chip"; b.textContent = s; b.onclick = function () { send(s); }; w.querySelector(".chips").appendChild(b); });
     return w;
   }
 
-  function updateHint() {
-    $("hint").textContent = !isReady() ? "لم يتم ربط نموذج بعد"
-      : settings.provider === "nma" ? "NMA-Ai • قد يخطئ الذكاء الاصطناعي، تحقق من المعلومات المهمة"
-      : (P.PROVIDERS[settings.provider].name.split(" (")[0]) + " • " + cfg().model;
-  }
+  function updateHint() { $("hint").textContent = "قد يخطئ NMA-Ai. تحقق من المعلومات المهمة."; }
 
   function scrollDown(force) {
     var s = $("messages");
@@ -270,7 +264,7 @@
 
   async function generate() {
     var c = cur();
-    if (!isReady()) { openSettings(); return; }
+    if (!isReady()) { unavailable(); return; }
     var bot = { role: "assistant", content: "" };
     c.messages.push(bot);
     var th = $("thread"); th.innerHTML = ""; c.messages.forEach(function (m, i) { th.appendChild(msgNode(m, i, false)); });
@@ -300,7 +294,7 @@
 
     try {
       await P.streamChat(cfg(), {
-        system: (settings.system || "") + "\n\n" + IMAGE_RULE, temperature: Number(settings.temp), messages: history, signal: controller.signal,
+        system: buildSystem(), temperature: 0.7, messages: history, signal: controller.signal,
         onToken: function (t) { bot.content += t; if (!raf) raf = requestAnimationFrame(paint); }
       });
     } catch (e) {
@@ -321,7 +315,7 @@
     var atts = pending.slice(); stopSpeak();
     if ((!text && !atts.length) || busy) return;
     if (needLogin()) { showAuth(false); return; }
-    if (!isReady()) { openSettings(); return; }
+    if (!isReady()) { unavailable(); return; }
     var c = cur();
     if (!c) { c = { id: uid(), title: "محادثة جديدة", messages: [], updated: Date.now() }; chats.push(c); currentId = c.id; }
     if (!c.messages.length) c.title = (text || (atts[0] && atts[0].name) || "مرفق").replace(/\s+/g, " ").slice(0, 42);
@@ -397,7 +391,7 @@
   }
   $("attach").innerHTML = ICON.plus;
   function closeAddMenu() { $("addMenu").hidden = true; }
-  $("attach").onclick = function (e) { e.stopPropagation(); if (busy) return; $("addDraw").hidden = settings.provider !== "nma"; $("addMenu").hidden = !$("addMenu").hidden; };
+  $("attach").onclick = function (e) { e.stopPropagation(); if (busy) return; $("addDraw").hidden = !workerUrl(); $("addMenu").hidden = !$("addMenu").hidden; };
   document.addEventListener("click", function (e) { if (!e.target.closest("#addMenu")) closeAddMenu(); });
   $("addMenu").addEventListener("click", function (e) {
     var b = e.target.closest("[data-add]"); if (!b) return; closeAddMenu();
@@ -435,19 +429,21 @@
   function updateVoiceBtn() {
     var b = $("voiceBtn"), ok = !!window.speechSynthesis;
     b.hidden = !ok; b.classList.toggle("on", !!settings.autoSpeak); b.setAttribute("aria-pressed", settings.autoSpeak ? "true" : "false");
+    $("autoSpeak").setAttribute("aria-checked", settings.autoSpeak ? "true" : "false");
   }
-  $("voiceBtn").onclick = function () {
-    settings.autoSpeak = !settings.autoSpeak; saveSettings(); updateVoiceBtn();
-    if (!settings.autoSpeak) stopSpeak();
-    toast(settings.autoSpeak ? "الرد الصوتي مفعّل: سأقرأ لك كل رد. مع 🎤 يصير الحوار صوتيًا بالكامل." : "تم إيقاف الرد الصوتي.");
-  };
+  function setAutoSpeak(on, quiet) {
+    settings.autoSpeak = on; saveSettings(); updateVoiceBtn();
+    if (!on) stopSpeak();
+    if (!quiet) toast(on ? "الرد الصوتي مفعّل: سأقرأ لك كل رد. مع 🎤 يصير الحوار صوتيًا بالكامل." : "تم إيقاف الرد الصوتي.");
+  }
+  $("voiceBtn").onclick = function () { setAutoSpeak(!settings.autoSpeak); };
 
   /* ---------- الإملاء الصوتي ---------- */
   var rec = null, recChunks = [], recTimer = 0;
   var micBtn = $("mic");
   micBtn.innerHTML = ICON.mic;
   function micSupported() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); }
-  function updateMic() { micBtn.hidden = !(settings.provider === "nma" && micSupported()); }
+  function updateMic() { micBtn.hidden = !(workerUrl() && micSupported()); }
   function micReset() { clearTimeout(recTimer); micBtn.classList.remove("rec", "wait"); rec = null; }
   async function toggleMic() {
     if (busy || micBtn.classList.contains("wait")) return;
@@ -481,7 +477,7 @@
 
   /* ---------- توليد الصور ---------- */
   var drawMode = false;
-  function updateDraw() { if (settings.provider !== "nma") drawMode = false; input.placeholder = drawMode ? "صف الصورة التي تريد رسمها..." : "اكتب رسالتك..."; renderTray(); }
+  function updateDraw() { if (!workerUrl()) drawMode = false; input.placeholder = drawMode ? "صف الصورة التي تريد رسمها..." : "اكتب رسالتك..."; renderTray(); }
   async function shrink(dataUrl, side) {
     var im = await loadImg(dataUrl), k = Math.min(1, side / Math.max(im.naturalWidth, im.naturalHeight));
     var cv = document.createElement("canvas"); cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
@@ -498,7 +494,7 @@
     return out.length > 3 ? out.slice(0, 500) : text;
   }
   async function draw(text) {
-    var c = cur(); if (!isReady()) { openSettings(); return; }
+    var c = cur(); if (!isReady()) { unavailable(); return; }
     var bot = { role: "assistant", content: "", loading: true }; c.messages.push(bot);
     var th = $("thread"); th.innerHTML = ""; c.messages.forEach(function (m, i) { th.appendChild(msgNode(m, i, false)); });
     scrollDown(true); controller = new AbortController(); setBusy(true);
@@ -555,68 +551,50 @@
   $("menuBtn").onclick = openSidebar;
   $("scrim").onclick = function () { closeTop(); };
 
-  /* ---------- الإعدادات ---------- */
-  var sel = $("provider");
-  Object.keys(P.PROVIDERS).forEach(function (id) { if (id === "nma" && !workerUrl()) return; var o = document.createElement("option"); o.value = id; o.textContent = P.PROVIDERS[id].name; sel.appendChild(o); });
-
+  /* ---------- الإعدادات (تُحفظ فورًا) ---------- */
+  function paintTheme() {
+    Array.prototype.forEach.call($("themeSeg").querySelectorAll("button"), function (b) { b.setAttribute("aria-checked", b.dataset.theme === settings.theme ? "true" : "false"); });
+  }
   function fillSettings() {
-    var id = sel.value = settings.provider, p = P.PROVIDERS[id], c = pcfg(id);
-    $("providerNote").textContent = p.note;
-    $("keyLink").style.display = p.keyUrl ? "" : "none"; if (p.keyUrl) $("keyLink").href = p.keyUrl;
-    $("baseRow").style.display = id === "custom" ? "block" : "none";
-    $("keyRow").style.display = $("modelRow").style.display = id === "nma" ? "none" : "";
-    $("baseUrl").value = c.baseUrl || ""; $("apiKey").value = c.key || ""; $("model").value = c.model || "";
-    $("modelList").innerHTML = (c.models || []).map(function (m) { return '<option value="' + esc(m) + '">'; }).join("");
-    setStatus("", "");
-    $("adv").open = id !== "nma";
-    $("accountSec").hidden = !(authOn && user && token);
-    if (user) { $("accName").textContent = user.name; $("accEmail").textContent = user.email; $("accAvatar").textContent = initial(user.name); }
+    var on = !!(authOn && user && token);
+    $("accountSec").hidden = !on;
+    if (user) { $("accName").textContent = user.name; $("accEmail").textContent = user.email; $("accAvatar").textContent = initial(user.name); $("nameEdit").value = user.name; }
+    $("nameStatus").textContent = ""; $("nameStatus").className = "";
     $("delBox").hidden = true; $("delPass").value = ""; $("delErr").hidden = true;
-    $("system").value = settings.system; $("temp").value = settings.temp; $("tempVal").textContent = settings.temp; $("theme").value = settings.theme;
+    $("about").value = settings.about || ""; $("tone").value = settings.tone || "";
+    paintTheme(); updateVoiceBtn();
   }
-  function setStatus(msg, cls) { var s = $("connectStatus"); s.textContent = msg; s.className = cls || ""; }
-  function readForm() {
-    if (sel.value === "nma") return;
-    var c = pcfg(sel.value);
-    c.key = $("apiKey").value.trim(); c.model = $("model").value.trim(); c.baseUrl = $("baseUrl").value.trim();
-  }
-
-  function openSettings() { if (document.getElementById("settings").classList.contains("open")) return; if (layers.length && layers[layers.length - 1].el === $("sidebar")) closeTop(); fillSettings(); openLayer($("settings")); }
+  function openSettings() { if ($("settings").classList.contains("open")) return; if (layers.length && layers[layers.length - 1].el === $("sidebar")) closeTop(); fillSettings(); openLayer($("settings")); }
   $("openSettingsSb").onclick = openSettings;
   $("closeSettings").onclick = function () { closeTop(); };
   $("settings").addEventListener("click", function (e) { if (e.target === $("settings")) closeTop(); });
-
-  sel.onchange = function () { readForm(); settings.provider = sel.value; fillSettings(); };
-  $("toggleKey").onclick = function () { var k = $("apiKey"); var show = k.type === "password"; k.type = show ? "text" : "password"; this.textContent = show ? "إخفاء" : "إظهار"; };
-  $("temp").oninput = function () { $("tempVal").textContent = this.value; };
-
-  $("connect").onclick = async function () {
-    readForm(); var btn = this; btn.disabled = true; setStatus("جارٍ الاتصال...", "");
+  $("themeSeg").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-theme]"); if (!b) return;
+    settings.theme = b.dataset.theme; saveSettings(); applyTheme(); paintTheme();
+  });
+  $("autoSpeak").onclick = function () { setAutoSpeak(!settings.autoSpeak, true); };
+  $("about").addEventListener("input", function () { settings.about = this.value.slice(0, 600); saveSettings(); });
+  $("tone").addEventListener("change", function () { settings.tone = this.value; saveSettings(); });
+  $("nameSave").onclick = async function () {
+    var n = $("nameEdit").value.trim().replace(/\s+/g, " "), st = $("nameStatus"), b = this;
+    if (!n) { st.textContent = "اكتب اسمًا."; st.className = "bad"; return; }
+    b.disabled = true; st.textContent = ""; st.className = "";
     try {
-      var list = await P.listModels({ provider: sel.value, apiKey: pcfg(sel.value).key, baseUrl: pcfg(sel.value).baseUrl });
-      var c = pcfg(sel.value); c.models = list.map(function (m) { return m.id; });
-      if (!c.model || c.models.indexOf(c.model) < 0) c.model = P.pickDefault(sel.value, list);
-      $("model").value = c.model;
-      $("modelList").innerHTML = c.models.map(function (m) { return '<option value="' + esc(m) + '">'; }).join("");
-      setStatus("✓ تم الاتصال. وجدت " + list.length + " نموذجًا. يمكنك تغيير النموذج بالضغط على الحقل.", "ok");
-    } catch (e) { setStatus(e.message || "فشل الاتصال.", "bad"); }
-    btn.disabled = false;
-  };
-
-  $("saveSettings").onclick = function () {
-    readForm(); settings.provider = sel.value;
-    settings.system = $("system").value.trim() || DEFAULT_SYSTEM; settings.temp = Number($("temp").value); settings.theme = $("theme").value;
-    saveSettings(); applyTheme(); closeTop(); render(); updateMic(); updateDraw(); updateVoiceBtn();
+      var r = await P.account(cfg(), "profile", { name: n }, token);
+      user = r.user; saveAccount(); renderAccount(); fillSettings();
+      $("nameStatus").textContent = "تم الحفظ ✓"; $("nameStatus").className = "ok"; render();
+    } catch (e) { st.textContent = e.message || "تعذّر الحفظ."; st.className = "bad"; if (e && e.kind === "session") { closeTop(); sessionExpired(); } }
+    b.disabled = false;
   };
   $("wipe").onclick = function () {
-    if (!confirm("سيتم حذف كل المحادثات نهائيًا. متأكد؟")) return;
+    if (!confirm("سيتم حذف كل المحادثات من هذا الجهاز نهائيًا. متأكد؟")) return;
     chats = []; currentId = null; saveChats(); closeTop(); render();
   };
 
   /* ---------- الحساب وتسجيل الدخول ---------- */
-  var authMode = "login";
+  var authMode = "login", googleOn = !!store.get("nma.googleOn", false);
   function initial(n) { return (String(n || "").trim().charAt(0) || "؟").toUpperCase(); }
-  function needLogin() { return settings.provider === "nma" && authOn && !token; }
+  function needLogin() { return !!workerUrl() && authOn && !token; }
   function renderAccount() {
     $("sbName").textContent = user ? user.name : "NMA-Ai";
     $("sbEmail").textContent = user ? user.email : "الإعدادات";
@@ -625,7 +603,7 @@
   function saveAccount() { store.set("nma.token", token); store.set("nma.user", user); store.set("nma.authOn", authOn); }
   function showAuth(loading, msg) {
     $("auth").hidden = false; $("authSpin").hidden = !loading; $("authBody").hidden = !!loading;
-    if (!loading) { setAuthError(msg || ""); }
+    if (!loading) { setAuthError(msg || ""); $("googleBox").hidden = !googleOn; }
   }
   function hideAuth() { $("auth").hidden = true; }
   function setAuthError(msg, field) {
@@ -655,15 +633,49 @@
     if (su && pw.length < 8) return setAuthError("كلمة المرور قصيرة: 8 أحرف على الأقل.", "aPass");
     var btn = $("aSubmit"), label = btn.textContent; btn.disabled = true; btn.textContent = "لحظة…"; setAuthError("");
     try {
-      var r = await P.account(cfg(), authMode, su ? { name: name, email: email, password: pw } : { email: email, password: pw });
-      var owner = store.get("nma.owner", null);
-      if (owner && owner !== r.user.id) { chats = []; currentId = null; }       // حساب آخر على نفس الجهاز: لا نعرض محادثات غيره
-      store.set("nma.owner", r.user.id);
-      token = r.token; user = r.user; authOn = true; saveAccount(); saveChats();
-      $("aPass").value = ""; $("aName").value = ""; hideAuth(); renderAccount(); render();
+      afterLogin(await P.account(cfg(), authMode, su ? { name: name, email: email, password: pw } : { email: email, password: pw }));
+      $("aPass").value = ""; $("aName").value = "";
     } catch (e) { setAuthError(e.message || "تعذّر إتمام الطلب.", e.status === 409 ? "aEmail" : "aPass"); }
     btn.disabled = false; btn.textContent = label;
   });
+  function afterLogin(r) {
+    var owner = store.get("nma.owner", null);
+    if (owner && owner !== r.user.id) { chats = []; currentId = null; }       // حساب آخر على نفس الجهاز: لا نعرض محادثات غيره
+    store.set("nma.owner", r.user.id);
+    token = r.token; user = r.user; authOn = true; saveAccount(); saveChats();
+    hideAuth(); renderAccount(); render();
+  }
+  /* الدخول بـ Google: يُفتح متصفح النظام (Google تمنع الدخول داخل WebView)، ثم تعود الصفحة إلى التطبيق برابط عميق
+     يحمل رمزًا مؤقتًا نستبدله بجلسة مع إثبات PKCE. */
+  function b64url(buf) { var b = new Uint8Array(buf), s = ""; for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+  async function startGoogle() {
+    try {
+      var ver = b64url(crypto.getRandomValues(new Uint8Array(32)));
+      var ch = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ver)));
+      store.set("nma.gv", ver);
+      var url = workerUrl() + "/auth/google/start?challenge=" + ch, B = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Browser;
+      if (B && B.open) B.open({ url: url }); else window.open(url, "_blank");
+    } catch (e) { setAuthError("تعذّر بدء الدخول بـ Google على هذا الجهاز."); }
+  }
+  async function handleDeepLink(link) {
+    var u; try { u = new URL(link); } catch (e) { return; }
+    if (u.protocol !== "nmaai:") return;
+    try { var B = window.Capacitor.Plugins.Browser; if (B && B.close) B.close(); } catch (e) { /* لا شيء */ }
+    var code = u.searchParams.get("code"), ver = store.get("nma.gv", "");
+    store.set("nma.gv", "");
+    if (!code || !ver) { setAuthMode("login"); showAuth(false, "تعذّر الدخول بـ Google. حاول مرة أخرى."); return; }
+    showAuth(true);
+    try { afterLogin(await P.account(cfg(), "googleExchange", { code: code, verifier: ver })); }
+    catch (e) { setAuthMode("login"); showAuth(false, e.message || "تعذّر الدخول بـ Google."); }
+  }
+  $("googleBtn").onclick = startGoogle;
+  window.addEventListener("nma:deeplink", function (e) { handleDeepLink(e.detail); });
+  (function listenDeepLinks() {
+    var A = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (!A || !A.addListener) return;
+    A.addListener("appUrlOpen", function (e) { if (e && e.url) handleDeepLink(e.url); });
+    if (A.getLaunchUrl) A.getLaunchUrl().then(function (r) { if (r && r.url) handleDeepLink(r.url); }).catch(function () {});
+  })();
   function sessionExpired() {
     if (!token && !user) return;
     token = ""; saveAccount(); setAuthMode("login"); showAuth(false, "انتهت جلستك. سجّل الدخول من جديد.");
@@ -673,23 +685,29 @@
     token = ""; user = null; chats = []; currentId = null; saveAccount(); store.set("nma.owner", null); saveChats(); renderAccount();
   }
   $("logout").onclick = function () { if (busy) return; leaveAccount(); closeTop(); setAuthMode("login"); showAuth(false); render(); };
-  $("deleteAcc").onclick = function () { $("delBox").hidden = false; $("delPass").focus(); };
+  $("deleteAcc").onclick = function () {
+    var g = !!(user && user.google);
+    $("delPass").hidden = g;
+    $("delText").textContent = g ? "سيُحذف حسابك نهائيًا، وتُمسح المحادثات من هذا الجهاز. هذا لا يمكن التراجع عنه." : "سيُحذف حسابك نهائيًا، وتُمسح المحادثات من هذا الجهاز. أدخل كلمة المرور للتأكيد.";
+    $("delBox").hidden = false; if (!g) $("delPass").focus();
+  };
   $("delCancel").onclick = function () { $("delBox").hidden = true; $("delPass").value = ""; $("delErr").hidden = true; };
   $("delGo").onclick = async function () {
     var pw = $("delPass").value, er = $("delErr"), b = this;
-    if (!pw) { er.textContent = "أدخل كلمة المرور."; er.hidden = false; return; }
+    var g = !!(user && user.google);
+    if (!g && !pw) { er.textContent = "أدخل كلمة المرور."; er.hidden = false; return; }
     b.disabled = true; er.hidden = true;
     try {
-      await P.account(cfg(), "remove", { password: pw }, token);
+      await P.account(cfg(), "remove", g ? { confirm: true } : { password: pw }, token);
       leaveAccount(); closeTop(); setAuthMode("signup"); showAuth(false); render();
     } catch (e) { er.textContent = e.message || "تعذّر حذف الحساب."; er.hidden = false; }
     b.disabled = false;
   };
   async function bootAuth() {
-    if (!workerUrl() || settings.provider !== "nma") { hideAuth(); return; }
+    if (!workerUrl()) { hideAuth(); return; }
     if (!token && !authOn) showAuth(true);            // لا نعرف بعد: مؤشر انتظار قصير بدل وميض الشاشات
     var info = await P.serviceInfo(cfg());
-    if (info) { authOn = !!info.auth; store.set("nma.authOn", authOn); }
+    if (info) { authOn = !!info.auth; googleOn = !!info.google; store.set("nma.authOn", authOn); store.set("nma.googleOn", googleOn); }
     if (!authOn) { hideAuth(); return; }
     if (!token) { setAuthMode("login"); showAuth(false); return; }
     hideAuth();
