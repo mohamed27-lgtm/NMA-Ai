@@ -20,6 +20,11 @@
     file: '<svg viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M16 13H8M16 17H8M10 9H8"/></svg>',
     mail: '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>',
     check: '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+    copy: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>',
+    share: '<svg viewBox="0 0 24 24"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>',
+    up: '<svg viewBox="0 0 24 24"><path d="M7 10v11H3V10zM7 10l4-7a2.2 2.2 0 0 1 2.2 2.6L12.7 8H19a2 2 0 0 1 2 2.3l-1.2 8A2 2 0 0 1 17.8 20H7"/></svg>',
+    down: '<svg viewBox="0 0 24 24"><path d="M17 14V3h4v11zM17 14l-4 7a2.2 2.2 0 0 1-2.2-2.6l.5-3.4H5a2 2 0 0 1-2-2.3l1.2-8A2 2 0 0 1 6.2 4H17"/></svg>',
+    refresh: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.5L3 9M3 4v5h5M4 13a8 8 0 0 0 14.6 4.5L21 15M21 20v-5h-5"/></svg>',
     clip: '<svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-8"/></svg>'
   };
   function ic(name) { return (ICON[name] || "").replace("<svg ", '<svg class="i" aria-hidden="true" '); }
@@ -239,8 +244,9 @@
     }
     if (!busy && !m.loading && (m.content || m.error || m.genImage)) {
       var a = document.createElement("div"); a.className = "actions";
-      if (m.content) a.innerHTML = '<button data-act="copy">نسخ</button>' + (window.speechSynthesis ? '<button data-act="speak">' + ic("volume") + ' استماع</button>' : "");
-      if (isLast) a.innerHTML += '<button data-act="regen">إعادة التوليد</button>';
+      if (m.content) a.innerHTML = actBtn("copy", "copy", "نسخ") + (navigator.share ? actBtn("share", "share", "مشاركة") : "") + (window.speechSynthesis ? actBtn("speak", "volume", "استماع") : "")
+        + actBtn("up", "up", "رد جيد", m.fb === "up") + actBtn("down", "down", "رد غير جيد", m.fb === "down");
+      if (isLast) a.innerHTML += actBtn("regen", "refresh", "إعادة التوليد");
       extra.appendChild(a);
     }
   }
@@ -425,17 +431,19 @@
   $("file").onchange = pickFiles; $("cam").onchange = pickFiles;
 
   /* ---------- قراءة الرد بصوت عالٍ ---------- */
+  function actBtn(act, icon, label, on) { return '<button type="button" data-act="' + act + '" aria-label="' + label + '" title="' + label + '"' + (on === undefined ? "" : ' aria-pressed="' + (on ? "true" : "false") + '"') + (on ? ' class="on"' : "") + ">" + ic(icon) + "</button>"; }
+  function setAct(btn, icon, label) { btn.innerHTML = ic(icon); btn.setAttribute("aria-label", label); btn.title = label; }
   var speakBtn = null;
   function plainText(t) {
     return cleanFakeImages(t).replace(/```[\s\S]*?(```|$)/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
       .replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm, " ").replace(/[|*_`#>~]/g, " ").replace(/\s+/g, " ").trim();
   }
-  function stopSpeak() { try { window.speechSynthesis.cancel(); } catch (e) {} if (speakBtn) { speakBtn.innerHTML = ic("volume") + " استماع"; speakBtn = null; } }
+  function stopSpeak() { try { window.speechSynthesis.cancel(); } catch (e) {} if (speakBtn) { setAct(speakBtn, "volume", "استماع"); speakBtn.classList.remove("on"); speakBtn = null; } }
   function speakText(text, btn) {
     var txt = plainText(text); if (!txt) return;
     var ar = (txt.match(/[\u0600-\u06FF]/g) || []).length > txt.length / 4;
     var chunks = txt.match(/[^.!؟?؛\n،,]{1,180}[.!؟?؛\n،,]?|\S+/g) || [txt];
-    speakBtn = btn || null; if (btn) btn.innerHTML = ic("stop") + " إيقاف";
+    speakBtn = btn || null; if (btn) { setAct(btn, "stop", "إيقاف"); btn.classList.add("on"); }
     chunks.forEach(function (c, i) {
       var u = new SpeechSynthesisUtterance(c); u.lang = ar ? "ar-SA" : "en-US";
       if (i === chunks.length - 1) u.onend = function () { if (btn && speakBtn === btn) stopSpeak(); };
@@ -617,7 +625,13 @@
     if (cp) { copyText(cp.closest("pre").querySelector("code").textContent); cp.innerHTML = ic("check") + " تم"; setTimeout(function () { cp.textContent = "نسخ"; }, 1300); return; }
     var act = e.target.closest("[data-act]"); if (!act || busy) return;
     var c = cur(), idx = +act.closest(".msg").dataset.idx;
-    if (act.dataset.act === "copy") { copyText(c.messages[idx].content); act.innerHTML = ic("check") + " تم"; setTimeout(function () { act.textContent = "نسخ"; }, 1300); }
+    if (act.dataset.act === "copy") { copyText(c.messages[idx].content); setAct(act, "check", "تم النسخ"); act.classList.add("on"); setTimeout(function () { setAct(act, "copy", "نسخ"); act.classList.remove("on"); }, 1400); }
+    else if (act.dataset.act === "share") { var txt = c.messages[idx].content; try { navigator.share({ text: txt }).catch(function () { /* أُلغيت المشاركة */ }); } catch (e) { copyText(txt); toast("تم نسخ النص."); } }
+    else if (act.dataset.act === "up" || act.dataset.act === "down") {
+      var m = c.messages[idx], v = act.dataset.act; m.fb = m.fb === v ? undefined : v; saveChats();
+      Array.prototype.forEach.call(act.parentNode.querySelectorAll('[data-act="up"],[data-act="down"]'), function (b) { var on = m.fb === b.dataset.act; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
+      if (m.fb === "up") toast("شكرًا على تقييمك."); else if (m.fb === "down") toast("شكرًا، سنعمل على التحسين.");
+    }
     else if (act.dataset.act === "speak") toggleSpeak(c.messages[idx].content, act);
     else if (act.dataset.act === "regen") {
       var gm = c.messages[idx]; c.messages.splice(idx); saveChats();
@@ -861,7 +875,7 @@
   // نص المحادثة فقط: بلا بيانات الصور الكاملة، ونحافظ على الحجم تحت حد Firestore (1MB)
   function cloudPayload(c) {
     var msgs = c.messages.filter(function (m) { return !m.loading; }).map(function (m) {
-      var o = { role: m.role, content: m.content };
+      var o = { role: m.role, content: m.content }; if (m.fb) o.fb = m.fb;
       if (m.error) o.error = { message: m.error.message, kind: m.error.kind };
       if (m.attachments) o.attachments = m.attachments.map(function (a) { return a.kind === "image" ? { kind: "image", name: a.name, mime: a.mime } : { kind: a.kind, name: a.name, text: a.text }; });
       if (m.genImage) o.genImage = { prompt: m.genImage.prompt };

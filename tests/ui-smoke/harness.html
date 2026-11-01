@@ -53,7 +53,14 @@ f.onload = async () => {
       results.rawHtmlEscaped = !b.querySelector("b") && /<b>not bold<\/b>/.test(b.textContent);
       results.titleSet = $("title").textContent.indexOf("اشرح") === 0;
       results.sidebarListed = d.querySelectorAll(".chat-item").length === 1;
-      results.actionsShown = !!d.querySelector('[data-act="copy"]') && !!d.querySelector('[data-act="regen"]');
+      results.actionsShown = !!d.querySelector('[data-act="copy"]') && !!d.querySelector('[data-act="regen"]') && !!d.querySelector('[data-act="up"]') && !d.querySelector(".actions button").textContent.trim();
+      const up = d.querySelector('[data-act="up"]'), dn = d.querySelector('[data-act="down"]');
+      up.click(); await sleep(50);
+      results.thumbUp = up.classList.contains("on") && up.getAttribute("aria-pressed") === "true" && JSON.parse(localStorage.getItem("nma.chats"))[0].messages[1].fb === "up";
+      dn.click(); await sleep(50);
+      results.thumbSwitch = dn.classList.contains("on") && !up.classList.contains("on");
+      dn.click(); await sleep(50);
+      results.thumbOff = !dn.classList.contains("on") && !JSON.parse(localStorage.getItem("nma.chats"))[0].messages[1].fb;
       const saved = JSON.parse(localStorage.getItem("nma.chats"));
       results.persisted = saved.length === 1 && saved[0].messages.length === 2 && saved[0].messages[1].content.length > 100;
     }
@@ -217,6 +224,12 @@ f.onload = async () => {
         results.sendButtonSends = Array.from(d.querySelectorAll(".msg.user .bubble")).some(b => /مرحبا من الصوت/.test(b.textContent)) && $("recBar").hidden;
       }
     }
+    if (S === "actions") {
+      await ask("اشرح لي الذكاء الاصطناعي");
+      d.querySelector('[data-act="up"]').click(); await sleep(3500);
+      d.querySelector(".msg.bot:last-child .actions").scrollIntoView({ block: "center" }); await sleep(200);
+      results.actions = d.querySelectorAll(".actions button").length >= 5;
+    }
     if (S === "addmenu") {
       $("attach").click(); await sleep(400);
       results.menuIcons = d.querySelectorAll("#addMenu svg.i").length === 3;
@@ -290,7 +303,7 @@ f.onload = async () => {
       results.speakButton = !!sp;
       if (sp) { sp.click(); await sleep(50);
         results.speakArabic = spoken.length > 0 && spoken.every(u => u.lang === "ar-SA") && !spoken.some(u => /[*#`|]|base64/.test(u.text));
-        results.speakToggle = sp.textContent.indexOf("إيقاف") >= 0; }
+        results.speakToggle = sp.getAttribute("aria-label") === "إيقاف" && sp.classList.contains("on"); }
       $("openSettingsSb").click(); await sleep(300);
       results.noProviderUI = !d.getElementById("provider") && !d.getElementById("apiKey") && !d.getElementById("model") && !d.getElementById("connect");
       $("closeSettings").click(); await sleep(300);
