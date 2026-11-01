@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#faf9f5">
+<meta name="theme-color" content="#f6f8fd">
 <title>NMA-Ai</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -11,14 +11,14 @@
 
 <aside class="sidebar" id="sidebar" aria-label="المحادثات">
   <div class="sb-head">
-    <div class="brand"><span class="logo" aria-hidden="true"></span><b>NMA-Ai</b></div>
-    <button class="new-chat" id="newChatSb" type="button"><span aria-hidden="true">＋</span> محادثة جديدة</button>
+    <div class="brand"><span class="logo" aria-hidden="true"></span><b class="wm">nma<span>-ai</span></b></div>
+    <button class="new-chat" id="newChatSb" type="button"><span data-ic="plus" aria-hidden="true"></span> محادثة جديدة</button>
     <input class="search" id="chatSearch" type="search" placeholder="ابحث في المحادثات" aria-label="بحث في المحادثات" autocomplete="off">
   </div>
   <div class="chat-list" id="chatList"></div>
   <div class="sb-foot">
     <button class="user-card" id="openSettingsSb" type="button" aria-label="الإعدادات والحساب">
-      <span class="avatar" id="sbAvatar" aria-hidden="true">✦</span>
+      <span class="avatar brandimg" id="sbAvatar" aria-hidden="true"></span>
       <span class="ucol"><b id="sbName">NMA-Ai</b><small id="sbEmail">الإعدادات</small></span>
     </button>
   </div>
@@ -38,9 +38,9 @@
   <footer class="composer">
     <div class="stack">
       <div class="addmenu" id="addMenu" hidden>
-        <button type="button" data-add="cam">📷 التقاط صورة بالكاميرا</button>
-        <button type="button" data-add="file">🖼️ صورة أو ملف من الهاتف</button>
-        <button type="button" data-add="draw" id="addDraw">🎨 رسم صورة من وصف</button>
+        <button type="button" data-add="cam"><span data-ic="cam"></span> التقاط صورة بالكاميرا</button>
+        <button type="button" data-add="file"><span data-ic="image"></span> صورة أو ملف من الهاتف</button>
+        <button type="button" data-add="draw" id="addDraw"><span data-ic="palette"></span> رسم صورة من وصف</button>
       </div>
       <div class="box">
         <div class="tray" id="tray"></div>
@@ -178,7 +178,7 @@
       <p class="auth-switch"><span id="aSwitchText">ليس لديك حساب؟</span> <button type="button" id="aSwitch" class="link">إنشاء حساب</button></p>
       </div>
       <div id="verifyPane" hidden>
-        <div class="verify-mail" aria-hidden="true">✉️</div>
+        <div class="verify-mail" aria-hidden="true"><span data-ic="mail"></span></div>
         <p class="verify-email" id="vEmail" dir="ltr"></p>
         <div class="auth-err" id="vErr" role="alert" hidden></div>
         <div class="auth-ok" id="vOk" role="status" hidden></div>

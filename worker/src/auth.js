@@ -112,8 +112,8 @@ const fail = (status, message, cors) => reply(status, { error: { message } }, co
 function page(title, message, link, cors) {
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
-<style>body{font-family:system-ui,sans-serif;background:#faf9f5;color:#1f1e1d;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center}
-a{display:inline-block;margin-top:18px;background:#b5532f;color:#fff;padding:13px 26px;border-radius:14px;text-decoration:none;font-weight:600}</style></head>
+<style>body{font-family:system-ui,sans-serif;background:#f6f8fd;color:#0f1a33;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center}
+a{display:inline-block;margin-top:18px;background:#3f6ee8;color:#fff;padding:13px 26px;border-radius:14px;text-decoration:none;font-weight:600}</style></head>
 <body><div><h2>${esc(title)}</h2><p>${esc(message)}</p><a href="${esc(link)}">العودة إلى التطبيق</a></div>
 <script>setTimeout(function(){location.href=${JSON.stringify(link)}},300)</script></body></html>`;
   return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...cors } });

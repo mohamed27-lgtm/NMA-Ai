@@ -206,6 +206,10 @@ f.onload = async () => {
         results.verifyShown = !$("verifyPane").hidden;
       }
     }
+    if (S === "addmenu") {
+      $("attach").click(); await sleep(400);
+      results.menuIcons = d.querySelectorAll("#addMenu svg.i").length === 3;
+    }
     if (S === "attach") {
       const cv = d.createElement("canvas"); cv.width = 2400; cv.height = 1800;
       const g = cv.getContext("2d"); g.fillStyle = "#3b82f6"; g.fillRect(0, 0, 2400, 1800); g.fillStyle = "#f59e0b"; g.fillRect(300, 300, 900, 700);

@@ -71,6 +71,12 @@ jobs:
           python3 scripts/patch-manifest.py android/app/src/main/AndroidManifest.xml
           grep -n "uses-permission\|uses-feature\|nmaai" android/app/src/main/AndroidManifest.xml
 
+      - name: App icon and splash from the logo
+        run: |
+          pip install --quiet pillow numpy
+          python3 scripts/make-assets.py android/app/src/main/res
+          ls android/app/src/main/res/mipmap-xxxhdpi
+
       - name: Sync web assets
         run: npx cap sync android
 

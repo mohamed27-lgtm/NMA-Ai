@@ -15,8 +15,15 @@
     mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
     palette: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.6-2.1-.4-1.1.3-2.4 1.6-2.4H17a4 4 0 0 0 4-4C21 6.9 17 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/></svg>',
     volume: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
+    cam: '<svg viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>',
+    image: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg>',
+    file: '<svg viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M16 13H8M16 17H8M10 9H8"/></svg>',
+    mail: '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
     clip: '<svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-8"/></svg>'
   };
+  function ic(name) { return (ICON[name] || "").replace("<svg ", '<svg class="i" aria-hidden="true" '); }
+  Array.prototype.forEach.call(document.querySelectorAll("[data-ic]"), function (el) { el.innerHTML = ic(el.dataset.ic); el.style.display = "inline-flex"; });
 
   /* ---------- التخزين ---------- */
   var store = {
@@ -25,7 +32,7 @@
   };
   var DEFAULT_SYSTEM = "أنت NMA-Ai، مساعد ذكي ودود ومحترف. أجب بلغة المستخدم، بدقة ووضوح، ونسّق الإجابة بشكل مرتب عند الحاجة (قوائم، أكواد، جداول). إن لم تكن متأكدًا من معلومة فقل ذلك بصراحة.";
   // قاعدة ثابتة تُضاف عند الطلب (لا تظهر في الإعدادات ولا يعدّلها المستخدم)
-  var IMAGE_RULE = "قواعد ثابتة: لا تستطيع رسم الصور داخل المحادثة النصية، ولا تُخرج أبدًا روابط صور مختلقة أو نص base64 أو data:image. إن طُلب منك رسم صورة فأخبر المستخدم أن يضغط زر 🎨 (وضع الرسم) في شريط الكتابة ثم يكتب وصف الصورة. يمكنك تحليل الصور والملفات النصية التي يرسلها المستخدم نفسه ووصفها والإجابة عنها.";
+  var IMAGE_RULE = "قواعد ثابتة: لا تستطيع رسم الصور داخل المحادثة النصية، ولا تُخرج أبدًا روابط صور مختلقة أو نص base64 أو data:image. إن طُلب منك رسم صورة فأخبر المستخدم أن يضغط زر «+» في شريط الكتابة ثم «رسم صورة من وصف» ثم يكتب وصف الصورة. يمكنك تحليل الصور والملفات النصية التي يرسلها المستخدم نفسه ووصفها والإجابة عنها.";
   var MAX_ATT = 4, MAX_TEXT = 15000;
   var pending = [];
   // عنوان الخادم الوسيط: يُحقن عند البناء في config.js (ويمكن تجاوزه محليًا بـ localStorage للتجارب)
@@ -183,7 +190,7 @@
       if (g !== lastG) { var h = document.createElement("div"); h.className = "group-label"; h.textContent = g; el.appendChild(h); lastG = g; }
       var d = document.createElement("div");
       d.className = "chat-item" + (c.id === currentId ? " active" : "");
-      d.innerHTML = "<span>" + esc(c.title) + '</span><button class="del" aria-label="حذف">✕</button>';
+      d.innerHTML = "<span>" + esc(c.title) + '</span><button class="del" aria-label="حذف">' + ic("close") + '</button>';
       d.onclick = function () { if (busy) return; currentId = c.id; saveChats(); closeSidebar(); render(); };
       d.querySelector(".del").onclick = function (e) {
         e.stopPropagation(); if (busy) return;
@@ -206,7 +213,7 @@
         var box = document.createElement("div"); box.className = "atts";
         m.attachments.forEach(function (a) {
           if (a.kind === "image") { var im = document.createElement("img"); im.src = a.thumb || ""; im.alt = a.name || "صورة"; box.appendChild(im); }
-          else { var ch = document.createElement("span"); ch.className = "chipf"; ch.textContent = "📄 " + (a.name || "ملف"); box.appendChild(ch); }
+          else { var ch = document.createElement("span"); ch.className = "chipf"; ch.innerHTML = ic("file") + " "; ch.appendChild(document.createTextNode(a.name || "ملف")); box.appendChild(ch); }
         });
         ub.appendChild(box);
       }
@@ -220,7 +227,7 @@
 
   function fillBot(n, m, isLast) {
     var bub = n.querySelector(".bubble");
-    bub.innerHTML = m.loading ? "🎨 جارٍ رسم الصورة…" : m.content ? md(m.content) : "";
+    bub.innerHTML = m.loading ? ic("palette") + " جارٍ رسم الصورة…" : m.content ? md(m.content) : "";
     if (m.loading) bub.classList.add("cursor");
     if (m.genImage && (m.genImage.data || m.genImage.small)) {
       var gi = document.createElement("img"); gi.className = "gen"; gi.alt = m.genImage.prompt || "صورة"; gi.src = m.genImage.data || m.genImage.small; bub.insertBefore(gi, bub.firstChild);
@@ -232,7 +239,7 @@
     }
     if (!busy && !m.loading && (m.content || m.error || m.genImage)) {
       var a = document.createElement("div"); a.className = "actions";
-      if (m.content) a.innerHTML = '<button data-act="copy">نسخ</button>' + (window.speechSynthesis ? '<button data-act="speak">🔊 استماع</button>' : "");
+      if (m.content) a.innerHTML = '<button data-act="copy">نسخ</button>' + (window.speechSynthesis ? '<button data-act="speak">' + ic("volume") + ' استماع</button>' : "");
       if (isLast) a.innerHTML += '<button data-act="regen">إعادة التوليد</button>';
       extra.appendChild(a);
     }
@@ -350,15 +357,15 @@
   function renderTray() {
     var tr = $("tray"); tr.innerHTML = ""; tr.classList.toggle("has", pending.length > 0 || drawMode);
     if (drawMode) {
-      var dm = document.createElement("div"); dm.className = "att mode"; dm.innerHTML = '<span class="nm"></span><button class="x" type="button" aria-label="إلغاء">✕</button>';
-      dm.querySelector(".nm").textContent = "🎨 وضع الرسم"; dm.querySelector(".x").onclick = function () { drawMode = false; updateDraw(); };
+      var dm = document.createElement("div"); dm.className = "att mode"; dm.innerHTML = '<span class="nm"></span><button class="x" type="button" aria-label="إلغاء">' + ic("close") + '</button>';
+      dm.querySelector(".nm").innerHTML = ic("palette") + " وضع الرسم"; dm.querySelector(".x").onclick = function () { drawMode = false; updateDraw(); };
       tr.appendChild(dm);
     }
     pending.forEach(function (a, i) {
       var d = document.createElement("div"); d.className = "att";
       if (a.kind === "image") { var im = document.createElement("img"); im.src = a.thumb; im.alt = ""; d.appendChild(im); }
-      var nm = document.createElement("span"); nm.className = "nm"; nm.textContent = (a.kind === "text" ? "📄 " : "") + (a.name || "صورة"); d.appendChild(nm);
-      var x = document.createElement("button"); x.className = "x"; x.type = "button"; x.setAttribute("aria-label", "إزالة"); x.textContent = "✕";
+      var nm = document.createElement("span"); nm.className = "nm"; if (a.kind === "text") nm.innerHTML = ic("file") + " "; nm.appendChild(document.createTextNode(a.name || "صورة")); d.appendChild(nm);
+      var x = document.createElement("button"); x.className = "x"; x.type = "button"; x.setAttribute("aria-label", "إزالة"); x.innerHTML = ic("close");
       x.onclick = function () { pending.splice(i, 1); renderTray(); };
       d.appendChild(x); tr.appendChild(d);
     });
@@ -423,12 +430,12 @@
     return cleanFakeImages(t).replace(/```[\s\S]*?(```|$)/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
       .replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm, " ").replace(/[|*_`#>~]/g, " ").replace(/\s+/g, " ").trim();
   }
-  function stopSpeak() { try { window.speechSynthesis.cancel(); } catch (e) {} if (speakBtn) { speakBtn.textContent = "🔊 استماع"; speakBtn = null; } }
+  function stopSpeak() { try { window.speechSynthesis.cancel(); } catch (e) {} if (speakBtn) { speakBtn.innerHTML = ic("volume") + " استماع"; speakBtn = null; } }
   function speakText(text, btn) {
     var txt = plainText(text); if (!txt) return;
     var ar = (txt.match(/[\u0600-\u06FF]/g) || []).length > txt.length / 4;
     var chunks = txt.match(/[^.!؟?؛\n،,]{1,180}[.!؟?؛\n،,]?|\S+/g) || [txt];
-    speakBtn = btn || null; if (btn) btn.textContent = "⏹ إيقاف";
+    speakBtn = btn || null; if (btn) btn.innerHTML = ic("stop") + " إيقاف";
     chunks.forEach(function (c, i) {
       var u = new SpeechSynthesisUtterance(c); u.lang = ar ? "ar-SA" : "en-US";
       if (i === chunks.length - 1) u.onend = function () { if (btn && speakBtn === btn) stopSpeak(); };
@@ -449,7 +456,7 @@
   function setAutoSpeak(on, quiet) {
     settings.autoSpeak = on; saveSettings(); updateVoiceBtn();
     if (!on) stopSpeak();
-    if (!quiet) toast(on ? "الرد الصوتي مفعّل: سأقرأ لك كل رد. مع 🎤 يصير الحوار صوتيًا بالكامل." : "تم إيقاف الرد الصوتي.");
+    if (!quiet) toast(on ? "الرد الصوتي مفعّل: سأقرأ لك كل رد. ومع زر الميكروفون يصير الحوار صوتيًا بالكامل." : "تم إيقاف الرد الصوتي.");
   }
   $("voiceBtn").onclick = function () { setAutoSpeak(!settings.autoSpeak); };
 
@@ -519,7 +526,7 @@
       await ensureFresh(); var url = await P.generateImage(cfg(), ep, controller.signal);
       var small = await shrink(url, 512).catch(function () { return url; });
       bot.genImage = { prompt: text, data: url, small: small };
-      bot.content = "🎨 " + text;
+      bot.content = text;
     } catch (e) {
       if (!(e && e.name === "AbortError")) bot.error = { kind: e.kind || "bad", message: e.message || "تعذّر توليد الصورة." };
     } finally {
@@ -544,10 +551,10 @@
 
   $("thread").addEventListener("click", function (e) {
     var cp = e.target.closest("[data-copy]");
-    if (cp) { copyText(cp.closest("pre").querySelector("code").textContent); cp.textContent = "تم ✓"; setTimeout(function () { cp.textContent = "نسخ"; }, 1300); return; }
+    if (cp) { copyText(cp.closest("pre").querySelector("code").textContent); cp.innerHTML = ic("check") + " تم"; setTimeout(function () { cp.textContent = "نسخ"; }, 1300); return; }
     var act = e.target.closest("[data-act]"); if (!act || busy) return;
     var c = cur(), idx = +act.closest(".msg").dataset.idx;
-    if (act.dataset.act === "copy") { copyText(c.messages[idx].content); act.textContent = "تم ✓"; setTimeout(function () { act.textContent = "نسخ"; }, 1300); }
+    if (act.dataset.act === "copy") { copyText(c.messages[idx].content); act.innerHTML = ic("check") + " تم"; setTimeout(function () { act.textContent = "نسخ"; }, 1300); }
     else if (act.dataset.act === "speak") toggleSpeak(c.messages[idx].content, act);
     else if (act.dataset.act === "regen") {
       var gm = c.messages[idx]; c.messages.splice(idx); saveChats();
@@ -601,13 +608,13 @@
     try {
       await ensureFresh();
       session.name = await fb().updateName(session.idToken, n.slice(0, 60)); saveAccount(); renderAccount(); fillSettings();
-      $("nameStatus").textContent = "تم الحفظ ✓"; $("nameStatus").className = "ok"; render();
+      $("nameStatus").innerHTML = ic("check") + " تم الحفظ"; $("nameStatus").className = "ok"; render();
     } catch (e) { st.textContent = e.message || "تعذّر الحفظ."; st.className = "bad"; if (e && e.kind === "session") { closeTop(); sessionExpired(); } }
     b.disabled = false;
   };
   $("changePw").onclick = async function () {
     var st = $("pwStatus"); st.textContent = "…";
-    try { await fb().sendReset(session.email); st.textContent = "أُرسل الرابط إلى بريدك ✓"; }
+    try { await fb().sendReset(session.email); st.innerHTML = ic("check") + " أُرسل الرابط إلى بريدك"; }
     catch (e) { st.textContent = e.message || "تعذّر الإرسال."; }
   };
   $("wipe").onclick = function () {
@@ -622,7 +629,7 @@
     var on = authOn && session;
     $("sbName").textContent = on ? (session.name || session.email) : "NMA-Ai";
     $("sbEmail").textContent = on ? session.email : "الإعدادات";
-    $("sbAvatar").textContent = on ? initial(session.name || session.email) : "✦";
+    $("sbAvatar").textContent = on ? initial(session.name || session.email) : ""; $("sbAvatar").classList.toggle("brandimg", !on);
   }
   function saveAccount() { store.set("nma.session", session); store.set("nma.authOn", authOn); }
   function showAuth(loading, msg) {
