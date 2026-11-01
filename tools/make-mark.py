@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""يولّد الأيقونة المتجهية www/mark.svg من شكل الدماغ في assets/logo.jpg: شبكة عقد وخطوط + موجة NMA.
+"""يولّد الأيقونة المتجهية assets/mark.svg من شكل الدماغ في assets/logo.jpg: شبكة عقد وخطوط + موجة NMA.
 يُشغَّل يدويًا عند تغيير الشعار (يحتاج numpy, scipy, opencv). الناتج ثابت (بذرة عشوائية ثابتة)."""
 import os, numpy as np, cv2
 from scipy import ndimage as ndi
@@ -66,5 +66,5 @@ svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {S} {S}">
 <path d="{wave}" stroke="url(#w)" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="{wave}" stroke="#fff" stroke-opacity=".55" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 </svg>'''
-open(os.path.join(ROOT, "www", "mark.svg"), "w").write(svg)
+open(os.path.join(ROOT, "assets", "mark.svg"), "w").write(svg)
 print("nodes", len(pts), "edges", len(keep), "bytes", len(svg))
