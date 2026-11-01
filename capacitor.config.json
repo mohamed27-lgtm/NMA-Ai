@@ -1,0 +1,8 @@
+{
+  "appId": "com.nma.ai",
+  "appName": "NMA-Ai",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  }
+}

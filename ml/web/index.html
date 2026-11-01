@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>محلّل المشاعر العربي</title>
+<style>
+:root{--bg:#f5f6fa;--card:#fff;--text:#14182b;--muted:#6a7188;--line:#e4e7f0;--brand:#3b4cca;--pos:#15803d;--posbg:#e8f6ee;--neg:#b91c1c;--negbg:#fdecec;--unsure:#a16207;--unsurebg:#fef6e0;--shadow:0 6px 28px rgba(25,32,70,.07)}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1017;--card:#151925;--text:#e9ecf5;--muted:#8f97ae;--line:#252b3b;--brand:#7c8cff;--pos:#4ade80;--posbg:#10281b;--neg:#f87171;--negbg:#2c1416;--unsure:#fbbf24;--unsurebg:#2b2410;--shadow:none}}
+*{box-sizing:border-box;margin:0}
+body{font-family:"Segoe UI",Tahoma,"Noto Sans Arabic",system-ui,sans-serif;background:var(--bg);color:var(--text);line-height:1.75}
+.wrap{max-width:860px;margin:0 auto;padding:28px 16px 60px}
+header{margin-bottom:22px}
+header h1{font-size:26px}
+header p{color:var(--muted);margin-top:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:var(--shadow);margin-bottom:18px}
+.card h2{font-size:16px;margin-bottom:12px}
+textarea{width:100%;min-height:120px;resize:vertical;border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:12px;padding:12px 14px;font:inherit;outline:none}
+textarea:focus{border-color:var(--brand)}
+.row{display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap}
+button{font:inherit;cursor:pointer;border:none;border-radius:10px;padding:10px 20px}
+.go{background:var(--brand);color:#fff;font-weight:600}
+.go:disabled{opacity:.5;cursor:wait}
+.ex{background:var(--bg);color:var(--muted);border:1px solid var(--line);font-size:13px;padding:6px 12px}
+.ex:hover{color:var(--text)}
+.count{margin-inline-start:auto;font-size:12px;color:var(--muted)}
+.verdict{display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:12px;font-weight:700;font-size:18px}
+.verdict small{font-weight:400;font-size:13px;opacity:.85;display:block}
+.v-positive{background:var(--posbg);color:var(--pos)}.v-negative{background:var(--negbg);color:var(--neg)}.v-unsure{background:var(--unsurebg);color:var(--unsure)}
+.bars{margin:16px 0 6px}
+.bar{display:flex;align-items:center;gap:10px;margin:8px 0;font-size:14px}
+.bar b{width:62px;font-weight:600}
+.track{flex:1;height:10px;background:var(--bg);border-radius:99px;overflow:hidden;border:1px solid var(--line)}
+.fill{height:100%;border-radius:99px;transition:width .5s}
+.bar span{width:52px;text-align:left;color:var(--muted);direction:ltr}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.chip{padding:3px 12px;border-radius:99px;font-size:13px}
+.chip.p{background:var(--posbg);color:var(--pos)}.chip.n{background:var(--negbg);color:var(--neg)}
+h3{font-size:13px;color:var(--muted);margin:14px 0 4px;font-weight:600}
+.err{color:var(--neg);background:var(--negbg);padding:10px 14px;border-radius:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:12px}
+.stat{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px}
+.stat b{display:block;font-size:22px}
+.stat span{font-size:12px;color:var(--muted)}
+ul{padding-inline-start:20px;color:var(--muted);font-size:14px}
+li{margin:4px 0}
+pre{direction:ltr;text-align:left;background:#0f172a;color:#e2e8f0;padding:14px;border-radius:12px;overflow-x:auto;font-size:13px;margin-top:8px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>محلّل المشاعر العربي</h1>
+  <p>نموذج تعلّم آلي دُرّب من الصفر على {{ "{:,}".format(m.data.train) }} تغريدة عربية، ويعمل بالكامل على جهازك دون أي اتصال بخدمات خارجية.</p>
+</header>
+
+<section class="card">
+  <h2>جرّب النموذج</h2>
+  <textarea id="text" maxlength="2000" placeholder="اكتب تغريدة أو جملة بالعربية..."></textarea>
+  <div class="row">
+    <button class="go" id="go">حلّل</button>
+    <button class="ex" data-t="اليوم كان أجمل يوم في حياتي والله الحمدلله على كل شي">مثال إيجابي</button>
+    <button class="ex" data-t="تعبت من هالحياة وكل شي صار صعب وما في أمل">مثال سلبي</button>
+    <span class="count" id="count">0 / 2000</span>
+  </div>
+  <div id="out" class="hide" style="margin-top:18px"></div>
+</section>
+
+<section class="card">
+  <h2>بطاقة النموذج (الأرقام الحقيقية)</h2>
+  <div class="stats">
+    <div class="stat"><b>{{ "%.1f"|format(m.accuracy*100) }}%</b><span>الدقة على بيانات الاختبار</span></div>
+    <div class="stat"><b>{{ "%.1f"|format(m.majority_baseline*100) }}%</b><span>خط الأساس (اختيار الفئة الأكثر دائمًا)</span></div>
+    <div class="stat"><b>{{ "%.3f"|format(m.macro_f1) }}</b><span>F1 المتوسط</span></div>
+    <div class="stat"><b>{{ "{:,}".format(m.data.test) }}</b><span>تغريدة اختبار لم يرها النموذج</span></div>
+  </div>
+  <ul>
+    <li>النوع: TF-IDF (كلمات + مقاطع حروف) مع الانحدار اللوجستي.</li>
+    <li>البيانات مصنّفة آليًا من الإيموجي (😍 إيجابي / 😢 سلبي) وليست مراجعة بشريًا. حذفنا الإيموجي قبل التدريب حتى لا يغشّ النموذج، وأزلنا التغريدات المكررة والمتسرّبة بين التدريب والاختبار.</li>
+    <li>حدوده: لهجات متعددة وتغريدات قصيرة فقط. يخطئ مع السخرية والجمل المركّبة، وعند ضعف الثقة يقول «غير حاسم».</li>
+  </ul>
+</section>
+
+<section class="card">
+  <h2>واجهة API</h2>
+<pre>curl -X POST http://localhost:5000/api/predict \
+  -H "Content-Type: application/json" \
+  -d '{"text": "الخدمة ممتازة وشكرا لكم"}'</pre>
+</section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const text = $("text"), out = $("out"), go = $("go");
+text.addEventListener("input", () => $("count").textContent = text.value.length + " / 2000");
+document.querySelectorAll(".ex").forEach(b => b.onclick = () => { text.value = b.dataset.t; text.dispatchEvent(new Event("input")); analyze(); });
+go.onclick = analyze;
+text.addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) analyze(); });
+
+const NAMES = { positive: "إيجابي", negative: "سلبي", unsure: "غير حاسم" };
+const ICONS = { positive: "🙂", negative: "🙁", unsure: "🤔" };
+const esc = s => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pct = x => (x * 100).toFixed(1) + "%";
+
+async function analyze() {
+  const v = text.value.trim();
+  if (!v) return;
+  go.disabled = true; go.textContent = "جارٍ التحليل...";
+  try {
+    const r = await fetch("/api/predict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: v }) });
+    const d = await r.json();
+    out.classList.remove("hide");
+    if (!r.ok) { out.innerHTML = '<div class="err">' + esc(d.error || "حدث خطأ") + "</div>"; return; }
+    const chips = (arr, cls) => arr.length ? arr.map(x => '<span class="chip ' + cls + '">' + esc(x.word) + "</span>").join("") : '<span style="color:var(--muted);font-size:13px">لا شيء بارز</span>';
+    out.innerHTML =
+      '<div class="verdict v-' + d.label + '"><span style="font-size:30px">' + ICONS[d.label] + "</span><div>" + NAMES[d.label] +
+      "<small>الثقة " + pct(d.confidence) + " • زمن الاستجابة " + d.latency_ms + " مللي ثانية</small></div></div>" +
+      '<div class="bars">' +
+      '<div class="bar"><b>إيجابي</b><div class="track"><div class="fill" style="width:' + pct(d.p_positive) + ';background:var(--pos)"></div></div><span>' + pct(d.p_positive) + "</span></div>" +
+      '<div class="bar"><b>سلبي</b><div class="track"><div class="fill" style="width:' + pct(d.p_negative) + ';background:var(--neg)"></div></div><span>' + pct(d.p_negative) + "</span></div></div>" +
+      "<h3>الكلمات التي دفعت نحو إيجابي</h3><div class='chips'>" + chips(d.explanation.positive, "p") + "</div>" +
+      "<h3>الكلمات التي دفعت نحو سلبي</h3><div class='chips'>" + chips(d.explanation.negative, "n") + "</div>" +
+      "<h3>النص بعد التنظيف (ما يراه النموذج)</h3><div style='font-size:13px;color:var(--muted)'>" + esc(d.cleaned_text) + "</div>";
+  } catch (e) {
+    out.classList.remove("hide");
+    out.innerHTML = '<div class="err">تعذّر الاتصال بالخادم.</div>';
+  } finally { go.disabled = false; go.textContent = "حلّل"; }
+}
+</script>
+</body>
+</html>

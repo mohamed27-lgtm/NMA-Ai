@@ -1,0 +1,24 @@
+{
+  "accuracy": 0.6743,
+  "macro_f1": 0.671,
+  "majority_baseline": 0.5232,
+  "best_C": 1.0,
+  "validation_accuracy": 0.6755,
+  "confusion_matrix": [
+    [
+      2409,
+      844
+    ],
+    [
+      1181,
+      1784
+    ]
+  ],
+  "data": {
+    "train_raw": 46868,
+    "test_raw": 11714,
+    "train": 29317,
+    "test": 6218
+  },
+  "train_seconds": 25.1
+}

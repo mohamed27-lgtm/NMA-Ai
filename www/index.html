@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#3b4cca">
+<title>NMA-Ai</title>
+<style>
+:root{--bg:#f5f6fa;--card:#fff;--text:#14182b;--muted:#6a7188;--line:#e4e7f0;--brand:#3b4cca;--pos:#15803d;--posbg:#e8f6ee;--neg:#b91c1c;--negbg:#fdecec;--unsure:#a16207;--unsurebg:#fef6e0}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1017;--card:#151925;--text:#e9ecf5;--muted:#8f97ae;--line:#252b3b;--brand:#7c8cff;--pos:#4ade80;--posbg:#10281b;--neg:#f87171;--negbg:#2c1416;--unsure:#fbbf24;--unsurebg:#2b2410}}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+body{font-family:system-ui,"Noto Sans Arabic",Tahoma,sans-serif;background:var(--bg);color:var(--text);line-height:1.75;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+.wrap{max-width:640px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:24px}
+.sub{color:var(--muted);font-size:14px;margin:4px 0 18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:16px}
+.card h2{font-size:15px;margin-bottom:10px}
+textarea{width:100%;min-height:110px;resize:vertical;border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:12px;padding:12px;font:inherit;font-size:16px;outline:none}
+textarea:focus{border-color:var(--brand)}
+.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center}
+button{font:inherit;cursor:pointer;border:none;border-radius:10px;padding:10px 20px}
+.go{background:var(--brand);color:#fff;font-weight:600;flex:1;min-width:120px}
+.go:disabled{opacity:.5}
+.ex{background:var(--bg);color:var(--muted);border:1px solid var(--line);font-size:13px;padding:8px 12px}
+.verdict{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;font-weight:700;font-size:18px}
+.verdict small{font-weight:400;font-size:13px;opacity:.85;display:block}
+.v-positive{background:var(--posbg);color:var(--pos)}.v-negative{background:var(--negbg);color:var(--neg)}.v-unsure{background:var(--unsurebg);color:var(--unsure)}
+.bar{display:flex;align-items:center;gap:10px;margin:8px 0;font-size:14px}
+.bar b{width:56px}
+.track{flex:1;height:10px;background:var(--bg);border-radius:99px;overflow:hidden;border:1px solid var(--line)}
+.fill{height:100%;border-radius:99px;transition:width .4s}
+.bar span{width:50px;text-align:left;color:var(--muted);direction:ltr;font-size:13px}
+h3{font-size:12px;color:var(--muted);margin:12px 0 4px;font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{padding:2px 11px;border-radius:99px;font-size:13px}
+.chip.p{background:var(--posbg);color:var(--pos)}.chip.n{background:var(--negbg);color:var(--neg)}
+.err{color:var(--neg);background:var(--negbg);padding:10px 14px;border-radius:10px;font-size:14px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.stat{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px}
+.stat b{display:block;font-size:20px}.stat span{font-size:12px;color:var(--muted)}
+ul{padding-inline-start:20px;color:var(--muted);font-size:13px}li{margin:4px 0}
+.hide{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>NMA-Ai</h1>
+  <p class="sub">محلّل مشاعر عربي يعمل على هاتفك بالكامل، دون إنترنت ودون إرسال نصوصك لأي جهة.</p>
+
+  <div class="card">
+    <h2>اكتب جملة أو تغريدة</h2>
+    <textarea id="text" maxlength="2000" placeholder="اكتب هنا بالعربية..."></textarea>
+    <div class="row">
+      <button class="go" id="go" disabled>جارٍ تحميل النموذج...</button>
+      <button class="ex" data-t="اليوم كان أجمل يوم في حياتي والله الحمدلله على كل شي">مثال إيجابي</button>
+      <button class="ex" data-t="تعبت من هالحياة وكل شي صار صعب وما في أمل">مثال سلبي</button>
+    </div>
+    <div id="out" class="hide" style="margin-top:16px"></div>
+  </div>
+
+  <div class="card">
+    <h2>عن النموذج (أرقام حقيقية)</h2>
+    <div class="stats" id="stats"></div>
+    <ul>
+      <li>دُرّب من الصفر على تغريدات عربية: TF-IDF مع انحدار لوجستي.</li>
+      <li>التصنيفات في بيانات التدريب مأخوذة من الإيموجي وليست مراجعة بشرية، لذلك الدقة معتدلة.</li>
+      <li>يخطئ مع السخرية والجمل الطويلة، وعند ضعف الثقة يقول «غير حاسم».</li>
+    </ul>
+  </div>
+</div>
+
+<script src="engine.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const text = $("text"), out = $("out"), go = $("go");
+let engine = null;
+
+const NAMES = { positive: "إيجابي", negative: "سلبي", unsure: "غير حاسم" };
+const ICONS = { positive: "🙂", negative: "🙁", unsure: "🤔" };
+const esc = s => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pct = x => (x * 100).toFixed(1) + "%";
+
+fetch("model.json").then(r => r.json()).then(m => {
+  engine = new NMAEngine.Engine(m);
+  go.disabled = false; go.textContent = "حلّل";
+  const s = m.metrics;
+  $("stats").innerHTML =
+    '<div class="stat"><b>' + (s.accuracy * 100).toFixed(1) + '%</b><span>الدقة على بيانات لم يرها</span></div>' +
+    '<div class="stat"><b>' + (s.majority_baseline * 100).toFixed(1) + '%</b><span>خط الأساس</span></div>' +
+    '<div class="stat"><b>' + s.train.toLocaleString("en") + '</b><span>تغريدة تدريب</span></div>' +
+    '<div class="stat"><b>' + s.test.toLocaleString("en") + '</b><span>تغريدة اختبار</span></div>';
+}).catch(() => { go.textContent = "تعذّر تحميل النموذج"; });
+
+document.querySelectorAll(".ex").forEach(b => b.onclick = () => { text.value = b.dataset.t; analyze(); });
+go.onclick = analyze;
+
+function analyze() {
+  if (!engine) return;
+  const v = text.value.trim();
+  if (!v) return;
+  out.classList.remove("hide");
+  const d = engine.predict(v);
+  if (d.error) { out.innerHTML = '<div class="err">النص قصير جدًا بعد التنظيف. اكتب جملة عربية من كلمتين على الأقل (الإيموجي والروابط لا تُحسب).</div>'; return; }
+  const chips = (arr, cls) => arr.length ? arr.map(x => '<span class="chip ' + cls + '">' + esc(x.word) + "</span>").join("") : '<span style="color:var(--muted);font-size:13px">لا شيء بارز</span>';
+  out.innerHTML =
+    '<div class="verdict v-' + d.label + '"><span style="font-size:28px">' + ICONS[d.label] + "</span><div>" + NAMES[d.label] + "<small>الثقة " + pct(d.confidence) + "</small></div></div>" +
+    '<div style="margin-top:12px">' +
+    '<div class="bar"><b>إيجابي</b><div class="track"><div class="fill" style="width:' + pct(d.pPositive) + ';background:var(--pos)"></div></div><span>' + pct(d.pPositive) + "</span></div>" +
+    '<div class="bar"><b>سلبي</b><div class="track"><div class="fill" style="width:' + pct(d.pNegative) + ';background:var(--neg)"></div></div><span>' + pct(d.pNegative) + "</span></div></div>" +
+    "<h3>كلمات دفعت نحو إيجابي</h3><div class='chips'>" + chips(d.positive, "p") + "</div>" +
+    "<h3>كلمات دفعت نحو سلبي</h3><div class='chips'>" + chips(d.negative, "n") + "</div>";
+}
+</script>
+</body>
+</html>
