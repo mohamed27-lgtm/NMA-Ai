@@ -1,7 +1,8 @@
 """مُرمِّز بالحروف (char-level): كل حرف رقم. مناسب للعربية في البداية لأنه لا يحتاج قواميس ولا مكتبات.
 لاحقًا يمكن استبداله بـ BPE ليحمل كل رمز كلمة أو جزء كلمة (فيتضاعف ما يراه النموذج في نفس السياق)."""
 import json
-from collections import Counter
+import re
+from collections import Counter, defaultdict
 
 UNK = 0   # الحروف النادرة أو غير المعروفة
 
@@ -34,3 +35,116 @@ class CharTokenizer:
     @classmethod
     def from_json(cls, s):
         return cls(json.loads(s))
+
+
+# ---------------------------------------------------------------- BPE من الصفر
+_PRE = re.compile(r" ?[^\s]+|\s")       # كلمة مع مسافة سابقة اختيارية، أو أي فراغ منفرد (يغطي كل النص بلا فقد)
+UNK_CH = "\ufffd"
+
+
+def pretokenize(text):
+    return _PRE.findall(text)
+
+
+class BPETokenizer:
+    """Byte-Pair Encoding على مستوى الحروف: يدمج الأزواج الأكثر تكرارًا فتصير الكلمات الشائعة رمزًا واحدًا.
+    لذلك يرى النموذج سياقًا أطول بنفس عدد الرموز. الترميز عكوس تمامًا لأي نص (الحروف النادرة تصير UNK فقط)."""
+
+    def __init__(self, alphabet, merges):
+        self.alphabet = list(alphabet)
+        self.merges = [tuple(m) for m in merges]
+        self.rank = {m: i for i, m in enumerate(self.merges)}
+        self.tokens = [UNK_CH] + self.alphabet
+        seen = set(self.tokens)
+        for a, b in self.merges:
+            if a + b not in seen:
+                seen.add(a + b); self.tokens.append(a + b)
+        self.index = {t: i for i, t in enumerate(self.tokens)}
+        self._alpha = set(self.alphabet)
+        self._cache = {}
+
+    @classmethod
+    def train(cls, text, vocab_size=1500, min_count=3, min_pair=2):
+        cnt = Counter(text)
+        alphabet = sorted((c for c, n in cnt.items() if n >= min_count and c != UNK_CH), key=lambda c: (-cnt[c], c))
+        alpha = set(alphabet)
+        freq = Counter(pretokenize(text))
+        words = [[[c if c in alpha else UNK_CH for c in w], n] for w, n in freq.items()]
+        pairs, where = Counter(), defaultdict(set)
+        for wi, (syms, n) in enumerate(words):
+            for pr in zip(syms, syms[1:]):
+                pairs[pr] += n; where[pr].add(wi)
+        merges, have = [], set([UNK_CH] + alphabet)
+        while len(have) < vocab_size and pairs:
+            best, bc = max(pairs.items(), key=lambda kv: (kv[1], kv[0]))
+            if bc < min_pair:
+                break
+            merges.append(best); have.add(best[0] + best[1])
+            for wi in list(where.pop(best, ())):
+                syms, n = words[wi]
+                for pr in zip(syms, syms[1:]):
+                    pairs[pr] -= n
+                    if pairs[pr] <= 0: del pairs[pr]
+                out, i = [], 0
+                while i < len(syms):
+                    if i + 1 < len(syms) and syms[i] == best[0] and syms[i + 1] == best[1]:
+                        out.append(best[0] + best[1]); i += 2
+                    else:
+                        out.append(syms[i]); i += 1
+                words[wi][0] = out
+                for pr in zip(out, out[1:]):
+                    pairs[pr] += n; where[pr].add(wi)
+            pairs.pop(best, None)
+        return cls(alphabet, merges)
+
+    def _word(self, w):
+        r = self._cache.get(w)
+        if r is not None:
+            return r
+        syms = [c if c in self._alpha else UNK_CH for c in w]
+        while len(syms) > 1:
+            best, br = None, None
+            for pr in zip(syms, syms[1:]):
+                k = self.rank.get(pr)
+                if k is not None and (br is None or k < br):
+                    best, br = pr, k
+            if best is None:
+                break
+            out, i = [], 0
+            while i < len(syms):
+                if i + 1 < len(syms) and syms[i] == best[0] and syms[i + 1] == best[1]:
+                    out.append(best[0] + best[1]); i += 2
+                else:
+                    out.append(syms[i]); i += 1
+            syms = out
+        r = [self.index[t] for t in syms]
+        if len(self._cache) < 500000:
+            self._cache[w] = r
+        return r
+
+    def encode(self, s):
+        out = []
+        for w in pretokenize(s):
+            out.extend(self._word(w))
+        return out
+
+    def decode(self, ids):
+        return "".join(self.tokens[i] if 0 <= i < len(self.tokens) else UNK_CH for i in ids)
+
+    @property
+    def size(self):
+        return len(self.tokens)
+
+    def to_json(self):
+        return json.dumps({"type": "bpe", "alphabet": self.alphabet, "merges": [list(m) for m in self.merges]}, ensure_ascii=False)
+
+    @classmethod
+    def from_json(cls, s):
+        d = json.loads(s) if isinstance(s, str) else s
+        return cls(d["alphabet"], d["merges"])
+
+
+def load_tokenizer(s):
+    """يقرأ مُرمِّزًا محفوظًا: قائمة = حروف (قديم)، وقاموس type=bpe."""
+    d = json.loads(s)
+    return BPETokenizer.from_json(d) if isinstance(d, dict) and d.get("type") == "bpe" else CharTokenizer(d)
