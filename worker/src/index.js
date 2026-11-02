@@ -33,7 +33,7 @@ const UPSTREAMS = {
   },
 };
 
-const LIMITS = { perMinute: 20, maxMessages: 60, maxChars: 64000, maxTokens: 2000, defaultTokens: 1500,
+const LIMITS = { searchPerMinute: 6, perMinute: 20,maxMessages: 60, maxChars: 64000, maxTokens: 2000, defaultTokens: 1500,
   maxAudioBytes: 2500000, maxPrompt: 600, imagesPerMinute: 4, maxImages: 3, maxImageChars: 1500000, maxTotalImageChars: 4000000 };
 const IMG_URL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+\/=]+$/;
 const imgHits = new Map();
@@ -107,6 +107,71 @@ async function cfChat(env, vision, messages, temperature, maxTokens) {
     } catch (e) { if (/limit|capacity|quota|429|neurons/i.test(String(e && e.message || e))) rate = true; }
   }
   return { error: rate ? 429 : 503 };
+}
+
+/* بحث الإنترنت: Gemini مع أداة google_search (لا مفتاح إضافي). يُحوَّل البث إلى صيغة OpenAI،
+   وتُرسل المصادر في حدث أخير {"nma":{"sources":[{title,url}]}} قبل [DONE]. */
+const searchHits = new Map();
+function searchLimited(ip) {
+  const now = Date.now(), arr = (searchHits.get(ip) || []).filter(t => now - t < 60000);
+  arr.push(now); searchHits.set(ip, arr);
+  if (searchHits.size > 5000) for (const [k, v] of searchHits) if (!v.length || now - v[v.length - 1] > 60000) searchHits.delete(k);
+  return arr.length > LIMITS.searchPerMinute;
+}
+function toGemini(messages) {
+  const sys = [], contents = [];
+  for (const m of messages) {
+    const parts = [];
+    if (typeof m.content === "string") parts.push({ text: m.content });
+    else for (const p of m.content) {
+      if (p.type === "text") parts.push({ text: p.text });
+      else { const mm = /^data:([^;]+);base64,(.+)$/.exec(p.image_url.url); if (mm) parts.push({ inline_data: { mime_type: mm[1], data: mm[2] } }); }
+    }
+    if (m.role === "system") sys.push(...parts.filter(p => p.text));
+    else contents.push({ role: m.role === "assistant" ? "model" : "user", parts });
+  }
+  return { contents, systemInstruction: sys.length ? { parts: sys } : undefined };
+}
+function geminiToOpenAI(stream) {
+  const dec = new TextDecoder(), enc = new TextEncoder();
+  let buf = "", sent = false;
+  const found = new Map();
+  const send = (ctl, o) => ctl.enqueue(enc.encode("data: " + JSON.stringify(o) + "\n\n"));
+  const line = (ctl, l) => {
+    l = l.trim(); if (!l.startsWith("data:")) return;
+    let j; try { j = JSON.parse(l.slice(5).trim()); } catch (e) { return; }
+    const c = j.candidates && j.candidates[0]; if (!c) return;
+    if (c.content && c.content.parts) for (const p of c.content.parts) if (typeof p.text === "string" && !p.thought && p.text) { sent = true; send(ctl, { choices: [{ delta: { content: p.text } }] }); }
+    const chunks = c.groundingMetadata && c.groundingMetadata.groundingChunks;
+    if (chunks) for (const g of chunks) {
+      const w = g && g.web; if (!w || !w.uri || !/^https?:\/\//.test(w.uri)) continue;
+      if (!found.has(w.uri)) found.set(w.uri, { title: String(w.title || w.uri).slice(0, 80), url: w.uri });
+    }
+  };
+  return { sent: () => sent, stream: stream.pipeThrough(new TransformStream({
+    transform(chunk, ctl) { buf += dec.decode(chunk, { stream: true }); const parts = buf.split("\n"); buf = parts.pop(); parts.forEach(l => line(ctl, l)); },
+    flush(ctl) {
+      if (buf) line(ctl, buf);
+      if (found.size) send(ctl, { nma: { sources: [...found.values()].slice(0, 6) } });
+      ctl.enqueue(enc.encode("data: [DONE]\n\n"));
+    },
+  })) };
+}
+async function searchChat(env, messages, temperature, maxTokens) {
+  if (!env.GEMINI_API_KEY) return null;
+  let models; try { models = await resolveModels("gemini", env, false); } catch (e) { return null; }
+  const { contents, systemInstruction } = toGemini(messages);
+  for (const model of models.slice(0, 2)) {
+    try {
+      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":streamGenerateContent?alt=sse", {
+        method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+        body: JSON.stringify({ contents, systemInstruction, tools: [{ google_search: {} }], generationConfig: { temperature, maxOutputTokens: maxTokens } }),
+      });
+      if (res.ok && res.body) return new Response(geminiToOpenAI(res.body).stream, { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", "x-nma-upstream": "gemini-search", ...CORS } });
+      try { await res.body.cancel(); } catch (e) { /* تجاهل */ }
+    } catch (e) { /* جرّب التالي */ }
+  }
+  return null;   // تعذّر البحث: نكمل بمحادثة عادية
 }
 
 // يتحقق من الرسائل ويُعيد نسخة منقّاة. المحتوى نص أو مصفوفة أجزاء (نص/صورة data:) لرسائل المستخدم فقط.
@@ -273,6 +338,12 @@ export async function handle(req, env) {
   const temperature = Math.min(1.5, Math.max(0, typeof body.temperature === "number" ? body.temperature : 0.7));
   const maxTokens = Math.min(LIMITS.maxTokens, Math.max(1, Number(body.max_tokens) || LIMITS.defaultTokens));
   const messages = clean.messages;   // نمرّر الحقول المنقّاة فقط
+
+  if (body.search === true && !clean.vision) {
+    if (searchLimited(ip)) return json(429, "طلبات بحث كثيرة. انتظر قليلًا ثم حاول.", { "retry-after": "30" });
+    const sr = await searchChat(env, messages, temperature, maxTokens);
+    if (sr) return sr;
+  }
 
   let sawRate = false;
   for (const name of providers) {

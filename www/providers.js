@@ -198,6 +198,7 @@
       };
     }
 
+    if (req.search && cfg.provider === "nma") body.search = true;
     var got = false, blocked = "";
     function emit(t) { if (t) { got = true; req.onToken(t); } }
 
@@ -205,6 +206,7 @@
       var res = await fetch(url, { method: "POST", headers: headers(cfg, true), body: JSON.stringify(body), signal: req.signal });
       if (!res.ok) throw await failFromResponse(res, cfg);
       await readSSE(res, function (o) {
+        if (o.nma) { if (o.nma.sources && req.onSources) req.onSources(o.nma.sources); return; }
         if (o.error) {
           var em = typeof o.error === "string" ? o.error : (o.error.message || "");
           throw new ApiError("server", em ? "انقطع الرد: " + em : "انقطع الرد من المزوّد.");

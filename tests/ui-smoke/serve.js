@@ -120,6 +120,7 @@ http.createServer(async (req, res) => {
       res.write("data: " + JSON.stringify({ choices: [{ delta: { content: REPLY.slice(i, i + 14) } }] }) + "\n\n");
       await sleep(8);
     }
+    if (j.search) res.write("data: " + JSON.stringify({ nma: { sources: [{ title: "example.com", url: "https://example.com/a" }, { title: "test.org", url: "https://test.org/b" }] } }) + "\n\n");
     return res.end("data: [DONE]\n\n");
   }
   if (url.pathname === "/www/index.html") {

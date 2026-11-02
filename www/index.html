@@ -40,6 +40,7 @@
       <div class="addmenu" id="addMenu" hidden>
         <button type="button" data-add="cam"><span data-ic="cam"></span> التقاط صورة بالكاميرا</button>
         <button type="button" data-add="file"><span data-ic="image"></span> صورة أو ملف من الهاتف</button>
+        <button type="button" data-add="search" id="addSearch"><span data-ic="globe"></span> بحث في الإنترنت</button>
         <button type="button" data-add="draw" id="addDraw"><span data-ic="palette"></span> رسم صورة من وصف</button>
       </div>
       <div class="box">
@@ -60,7 +61,7 @@
         </div>
       </div>
       <input type="file" id="cam" accept="image/*" capture="environment" hidden>
-      <input type="file" id="file" multiple hidden accept="image/*,.txt,.md,.csv,.json,.js,.ts,.py,.html,.css,.xml,.yml,.yaml,.log,.java,.c,.cpp,.cs,.go,.rs,.php,.sql,.sh,.pdf,text/*">
+      <input type="file" id="file" multiple hidden accept="image/*,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.js,.ts,.py,.html,.css,.xml,.yml,.yaml,.log,.java,.c,.cpp,.cs,.go,.rs,.php,.sql,.sh,.pdf,text/*">
     </div>
     <p class="hint" id="hint"></p>
   </footer>
@@ -104,6 +105,16 @@
         <div class="field">
           <label for="about">ما الذي تريد أن يعرفه المساعد عنك؟</label>
           <textarea id="about" rows="3" maxlength="600" placeholder="مثال: أنا طالب هندسة، أفضّل الإجابات المختصرة مع أمثلة عملية."></textarea>
+        </div>
+        <div class="field">
+          <label for="lang">لغة الردود</label>
+          <select id="lang">
+            <option value="auto">تلقائي (بلغة سؤالك)</option>
+            <option value="darija">الدارجة المغربية</option>
+            <option value="ar">العربية الفصحى</option>
+            <option value="fr">Français</option>
+            <option value="en">English</option>
+          </select>
         </div>
         <div class="field">
           <label for="tone">أسلوب الرد</label>
@@ -200,6 +211,7 @@
 
 <script src="config.js"></script>
 <script src="providers.js"></script>
+<script src="docs.js"></script>
 <script src="firebase.js"></script>
 <script src="app.js"></script>
 </body>

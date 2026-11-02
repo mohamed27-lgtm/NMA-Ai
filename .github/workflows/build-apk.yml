@@ -38,6 +38,7 @@ jobs:
         run: |
           node tests/providers.test.js
           node tests/worker.test.js
+          node tests/docs.test.js
 
       - name: Deploy proxy to Cloudflare and wire the app to it
         run: |
@@ -62,6 +63,13 @@ jobs:
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+
+      - name: Bundle the PDF reader (runs on the phone, files never leave it)
+        run: |
+          mkdir -p www/vendor
+          cp node_modules/pdfjs-dist/build/pdf.min.js www/vendor/pdf.min.js
+          cp node_modules/pdfjs-dist/build/pdf.worker.min.js www/vendor/pdf.worker.min.js
+          test -s www/vendor/pdf.min.js && test -s www/vendor/pdf.worker.min.js
 
       - name: Generate Android project
         run: npx cap add android

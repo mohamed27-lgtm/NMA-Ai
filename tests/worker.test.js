@@ -334,6 +334,36 @@ async function t(name, fn) {
     for (const r of outs) { const txt = await r.text(); for (const k of Object.values(ENV)) assert.ok(!txt.includes(k)); for (const [, v] of r.headers) for (const k of Object.values(ENV)) assert.ok(!v.includes(k)); }
   });
 
+  await t("بحث الإنترنت: Gemini مع google_search، المصادر في حدث أخير، وسقف 6/دقيقة، واحتياط عند الفشل", async () => {
+    resetCaches();
+    const gem = (text, chunks) => new Response("data: " + JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, groundingMetadata: chunks ? { groundingChunks: chunks } : undefined }] }) + "\n\n", { status: 200, headers: { "content-type": "text/event-stream" } });
+    let fail = false;
+    behavior = {
+      gemini: { models: ["gemini-2.5-flash"], chat: b => b.tools ? (fail ? new Response("{}", { status: 500 }) : gem("نتيجة البحث", [{ web: { uri: "https://a.com/x", title: "a.com" } }, { web: { uri: "https://a.com/x", title: "dup" } }, { web: { uri: "javascript:alert(1)", title: "bad" } }, { web: { uri: "https://b.org/y", title: "b.org" } }])) : sse("عادي") },
+      groq: { models: ["openai/gpt-oss-120b"], chat: () => sse("من groq") },
+    };
+    const m2 = [{ role: "system", content: "قواعد" }, { role: "user", content: "أخبار اليوم" }];
+    const r = await handle(req({ messages: m2, search: true }, "5.5.5.5"), ENV), txt = await r.text();
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.headers.get("x-nma-upstream"), "gemini-search");
+    assert.ok(txt.includes("نتيجة البحث"));
+    const ev = txt.split("\n\n").map(x => x.replace(/^data: /, "")).filter(x => x.startsWith('{"nma"')).map(x => JSON.parse(x));
+    assert.strictEqual(ev.length, 1);
+    assert.deepStrictEqual(ev[0].nma.sources.map(x => x.url), ["https://a.com/x", "https://b.org/y"]);   // بلا تكرار ولا javascript:
+    assert.ok(txt.trim().endsWith("[DONE]"));
+    const c = calls.find(x => x.body && x.body.tools);
+    assert.ok(c.url.includes("streamGenerateContent") && c.body.tools[0].google_search);
+    assert.strictEqual(c.body.systemInstruction.parts[0].text, "قواعد"); assert.strictEqual(c.body.contents[0].role, "user");
+    assert.ok(!c.url.includes("AIza_SECRET2"));                                  // المفتاح في الترويسة لا في الرابط
+    // بدون search: المسار العادي (Groq)
+    const r2 = await handle(req({ messages: m2 }, "5.5.5.6"), ENV); assert.strictEqual(r2.headers.get("x-nma-upstream"), "groq");
+    // فشل البحث: محادثة عادية بدل خطأ
+    fail = true; const r3 = await handle(req({ messages: m2, search: true }, "5.5.5.7"), ENV);
+    assert.strictEqual(r3.status, 200); assert.strictEqual(r3.headers.get("x-nma-upstream"), "groq"); fail = false;
+    // السقف: 6 طلبات بحث في الدقيقة لنفس المستخدم
+    let last; for (let i = 0; i < 7; i++) last = await handle(req({ messages: m2, search: true }, "5.5.5.8"), ENV);
+    assert.strictEqual(last.status, 429);
+  });
+
   console.log(`\n${pass} اختبارات ناجحة` + (process.exitCode ? " — مع إخفاقات" : ""));
   globalThis.fetch = realFetch;
 })();

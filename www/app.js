@@ -25,6 +25,7 @@
     up: '<svg viewBox="0 0 24 24"><path d="M7 10v11H3V10zM7 10l4-7a2.2 2.2 0 0 1 2.2 2.6L12.7 8H19a2 2 0 0 1 2 2.3l-1.2 8A2 2 0 0 1 17.8 20H7"/></svg>',
     down: '<svg viewBox="0 0 24 24"><path d="M17 14V3h4v11zM17 14l-4 7a2.2 2.2 0 0 1-2.2-2.6l.5-3.4H5a2 2 0 0 1-2-2.3l1.2-8A2 2 0 0 1 6.2 4H17"/></svg>',
     refresh: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.5L3 9M3 4v5h5M4 13a8 8 0 0 0 14.6 4.5L21 15M21 20v-5h-5"/></svg>',
+    globe: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg>',
     clip: '<svg viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-8"/></svg>'
   };
   function ic(name) { return (ICON[name] || "").replace("<svg ", '<svg class="i" aria-hidden="true" '); }
@@ -46,15 +47,22 @@
     return (v || (window.NMA_CONFIG && window.NMA_CONFIG.workerUrl) || "").trim().replace(/\/+$/, "");
   }
   // الإعدادات التي يراها المستخدم فقط. لا مزوّدين ولا مفاتيح في التطبيق: كل شيء يمر عبر الخدمة المدمجة.
-  var settings = Object.assign({ theme: "auto", about: "", tone: "", autoSpeak: false }, store.get("nma.settings", {}));
+  var settings = Object.assign({ theme: "auto", about: "", tone: "", lang: "auto", autoSpeak: false }, store.get("nma.settings", {}));
   var TONES = {
     concise: "اجعل إجاباتك مختصرة ومباشرة.",
     detailed: "قدّم إجابات مفصّلة مع شرح وأمثلة.",
     friendly: "استخدم نبرة ودودة وبسيطة.",
     formal: "استخدم لغة رسمية مهذّبة."
   };
+  var LANGS = {
+    darija: "تحدّث بالدارجة المغربية المكتوبة بالحروف العربية بأسلوب طبيعي وبسيط كما يتكلم المغاربة، مع إبقاء المصطلحات التقنية والأكواد بلغتها. إن كتب المستخدم بالفرنسية أو الإنجليزية فأجبه بلغته.",
+    ar: "أجب دائمًا بالعربية الفصحى المبسّطة.",
+    fr: "Réponds toujours en français.",
+    en: "Always answer in English."
+  };
   function buildSystem() {
-    var t = DEFAULT_SYSTEM;
+    var t = DEFAULT_SYSTEM + "\nتاريخ اليوم: " + new Date().toISOString().slice(0, 10) + ".";
+    if (LANGS[settings.lang]) t += "\n" + LANGS[settings.lang];
     if (TONES[settings.tone]) t += "\n" + TONES[settings.tone];
     if (settings.about && settings.about.trim()) t += "\n\nمعلومات عن المستخدم وتفضيلاته (التزم بها دون أن تذكرها صراحة):\n" + settings.about.trim().slice(0, 600);
     return t + "\n\n" + IMAGE_RULE;
@@ -129,6 +137,32 @@
             .replace(/data:image\/[a-z+.-]+;base64,[A-Za-z0-9+\/=]{40,}/g, "*(صورة غير متاحة)*");
   }
 
+  /* تلوين خفيف للكود (بلا مكتبات): تعليقات، نصوص، أرقام، كلمات مفتاحية، استدعاءات */
+  var KW = Object.create(null);
+  ("abstract as async await break case catch class const continue def default del delete do elif else enum except export extends false finally fn for from func function go if implements import in instanceof interface is lambda let match mod namespace new nil none not null of or package pass private protected pub public raise return self static struct super switch this throw trait true try type typeof use var void while with yield and select insert update where join group order by limit create table values into set int float double long char bool boolean string str print echo end then begin")
+    .split(" ").forEach(function (w) { KW[w] = 1; });
+  var HASH_LANG = /^(py|python|sh|bash|zsh|shell|yaml|yml|rb|ruby|r|toml|ini|dockerfile|makefile|pl|perl)$/;
+  var DASH_LANG = /^(sql|lua|hs|haskell)$/;
+  function highlight(code, lang) {
+    lang = (lang || "").toLowerCase();
+    if (code.length > 20000) return esc(code);
+    var line = HASH_LANG.test(lang) ? "#[^\\n]*" : DASH_LANG.test(lang) ? "--[^\\n]*" : "\\/\\/[^\\n]*";
+    var re = new RegExp("(\\/\\*[\\s\\S]*?(?:\\*\\/|$)|<!--[\\s\\S]*?(?:-->|$)|" + line + ")|(\"(?:\\\\.|[^\"\\\\\\n])*\"?|'(?:\\\\.|[^'\\\\\\n])*'?|`(?:\\\\.|[^`\\\\])*`?)|(\\b\\d[\\d_]*(?:\\.\\d+)?\\b)|([A-Za-z_$][\\w$]*)", "g");
+    var out = "", last = 0, m;
+    while ((m = re.exec(code))) {
+      out += esc(code.slice(last, m.index)); last = re.lastIndex;
+      var t = m[0];
+      if (m[1]) out += '<span class="tk-c">' + esc(t) + "</span>";
+      else if (m[2]) out += '<span class="tk-s">' + esc(t) + "</span>";
+      else if (m[3]) out += '<span class="tk-n">' + esc(t) + "</span>";
+      else if (KW[t] || (DASH_LANG.test(lang) && KW[t.toLowerCase()])) out += '<span class="tk-k">' + esc(t) + "</span>";
+      else if (code.charAt(last) === "(") out += '<span class="tk-fn">' + esc(t) + "</span>";
+      else out += esc(t);
+    }
+    return out + esc(code.slice(last));
+  }
+  var EXT = { javascript: "js", js: "js", typescript: "ts", ts: "ts", python: "py", py: "py", html: "html", css: "css", json: "json", bash: "sh", sh: "sh", shell: "sh", java: "java", c: "c", cpp: "cpp", "c++": "cpp", csharp: "cs", cs: "cs", go: "go", rust: "rs", rs: "rs", php: "php", sql: "sql", yaml: "yml", yml: "yml", xml: "xml", markdown: "md", md: "md", kotlin: "kt", swift: "swift", ruby: "rb", rb: "rb", dart: "dart" };
+
   function md(text) {
     text = cleanFakeImages(text);
     var out = [], lines = text.replace(/\r/g, "").split("\n"), i = 0, para = [];
@@ -139,7 +173,7 @@
         flush(); var code = []; i++;
         while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) code.push(lines[i++]);
         i++;
-        out.push('<pre><div class="ph"><span>' + esc(m[1] || "code") + '</span><button data-copy>نسخ</button></div><code>' + esc(code.join("\n")) + "</code></pre>");
+        out.push('<pre><div class="ph"><span>' + esc(m[1] || "code") + '</span><span class="pb"><button type="button" data-save data-lang="' + esc(m[1] || "") + '">حفظ</button><button type="button" data-copy>نسخ</button></span></div><code>' + highlight(code.join("\n"), m[1]) + "</code></pre>");
         continue;
       }
       if (/^\s*$/.test(l)) { flush(); i++; continue; }
@@ -238,6 +272,15 @@
       var gi = document.createElement("img"); gi.className = "gen"; gi.alt = m.genImage.prompt || "صورة"; gi.src = m.genImage.data || m.genImage.small; bub.insertBefore(gi, bub.firstChild);
     }
     var extra = n.querySelector(".extra"); extra.innerHTML = "";
+    if (m.sources && m.sources.length) {
+      var sb = document.createElement("div"); sb.className = "sources";
+      var lb = document.createElement("span"); lb.className = "slabel"; lb.innerHTML = ic("globe") + " المصادر"; sb.appendChild(lb);
+      m.sources.forEach(function (s) {
+        if (!/^https?:\/\//.test(s.url || "")) return;
+        var a = document.createElement("a"); a.href = s.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = (s.title || s.url).slice(0, 40); sb.appendChild(a);
+      });
+      extra.appendChild(sb);
+    }
     if (m.error) {
       var b = document.createElement("div"); b.className = "errbox"; b.textContent = m.error.message;
       extra.appendChild(b);
@@ -292,6 +335,8 @@
     var c = cur();
     if (!isReady()) { unavailable(); return; }
     var bot = { role: "assistant", content: "" };
+    var lastU = null; for (var k = c.messages.length - 1; k >= 0; k--) if (c.messages[k].role === "user") { lastU = c.messages[k]; break; }
+    var useSearch = !!(lastU && lastU.search);
     c.messages.push(bot);
     var th = $("thread"); th.innerHTML = ""; c.messages.forEach(function (m, i) { th.appendChild(msgNode(m, i, false)); });
     var node = th.lastElementChild, bubble = node.querySelector(".bubble");
@@ -321,7 +366,8 @@
     try {
       await ensureFresh();
       await P.streamChat(cfg(), {
-        system: buildSystem(), temperature: 0.7, messages: history, signal: controller.signal,
+        system: buildSystem(), temperature: 0.7, messages: history, signal: controller.signal, search: useSearch,
+        onSources: function (l) { bot.sources = l; },
         onToken: function (t) { bot.content += t; if (!raf) raf = requestAnimationFrame(paint); }
       });
     } catch (e) {
@@ -349,6 +395,8 @@
     if (!c.messages.length) c.title = (text || (atts[0] && atts[0].name) || "مرفق").replace(/\s+/g, " ").slice(0, 42);
     var um = { role: "user", content: text };
     if (atts.length) um.attachments = atts;
+    if (searchMode && text && !atts.some(function (a) { return a.kind === "image"; })) um.search = true;
+    if (searchMode) { searchMode = false; updateSearch(); }
     c.messages.push(um);
     pending = []; renderTray();
     $("input").value = ""; autosize(); saveChats();
@@ -361,11 +409,16 @@
     setTimeout(function () { t.remove(); }, 3500);
   }
   function renderTray() {
-    var tr = $("tray"); tr.innerHTML = ""; tr.classList.toggle("has", pending.length > 0 || drawMode);
+    var tr = $("tray"); tr.innerHTML = ""; tr.classList.toggle("has", pending.length > 0 || drawMode || searchMode);
     if (drawMode) {
       var dm = document.createElement("div"); dm.className = "att mode"; dm.innerHTML = '<span class="nm"></span><button class="x" type="button" aria-label="إلغاء">' + ic("close") + '</button>';
       dm.querySelector(".nm").innerHTML = ic("palette") + " وضع الرسم"; dm.querySelector(".x").onclick = function () { drawMode = false; updateDraw(); };
       tr.appendChild(dm);
+    }
+    if (searchMode) {
+      var sm = document.createElement("div"); sm.className = "att mode"; sm.innerHTML = '<span class="nm"></span><button class="x" type="button" aria-label="إلغاء">' + ic("close") + '</button>';
+      sm.querySelector(".nm").innerHTML = ic("globe") + " بحث في الإنترنت"; sm.querySelector(".x").onclick = function () { searchMode = false; updateSearch(); };
+      tr.appendChild(sm);
     }
     pending.forEach(function (a, i) {
       var d = document.createElement("div"); d.className = "att";
@@ -407,7 +460,19 @@
       if (pending.length >= MAX_ATT) { toast("الحد الأقصى " + MAX_ATT + " مرفقات في الرسالة الواحدة."); break; }
       try {
         if (/^image\//.test(f.type)) pending.push(await compressImage(f));
-        else if (/pdf/i.test(f.type) || /\.pdf$/i.test(f.name)) toast("ملفات PDF غير مدعومة بعد. أرسل صورة للصفحة أو الصق النص.");
+        else if (/\.(pdf|docx|xlsx|pptx)$/i.test(f.name) || /pdf/i.test(f.type)) {
+          if (!window.NMADocs) { toast("قراءة الملفات غير متاحة حاليًا."); continue; }
+          toast("جارٍ قراءة الملف…");
+          try {
+            var ex = await window.NMADocs.extract(f, MAX_TEXT);
+            pending.push({ kind: "text", name: f.name, text: ex.text });
+            if (ex.cut) toast("الملف طويل: أُرسل أول " + MAX_TEXT + " حرف فقط.");
+          } catch (e) {
+            var code = e && e.code;
+            toast(code === "scan" ? "الـPDF يبدو صورًا ممسوحة ضوئيًا. أرسل صفحاته كصور." : code === "empty" ? "الملف فارغ: " + f.name : code === "big" ? "الملف كبير جدًا: " + f.name : "تعذّرت قراءة الملف: " + f.name);
+          }
+        }
+        else if (/\.(doc|xls|ppt)$/i.test(f.name)) toast("الصيغة القديمة غير مدعومة. احفظ الملف بصيغة docx أو xlsx أو pptx.");
         else if (/^text\//.test(f.type) || TEXT_EXT.test(f.name)) {
           var t = await f.text(), cut = t.length > MAX_TEXT;
           pending.push({ kind: "text", name: f.name, text: cut ? t.slice(0, MAX_TEXT) + "\n…(تم اقتطاع باقي الملف)" : t });
@@ -419,13 +484,14 @@
   }
   $("attach").innerHTML = ICON.plus;
   function closeAddMenu() { $("addMenu").hidden = true; }
-  $("attach").onclick = function (e) { e.stopPropagation(); if (busy) return; $("addDraw").hidden = !workerUrl(); $("addMenu").hidden = !$("addMenu").hidden; };
+  $("attach").onclick = function (e) { e.stopPropagation(); if (busy) return; $("addDraw").hidden = !workerUrl(); $("addSearch").hidden = !workerUrl(); $("addMenu").hidden = !$("addMenu").hidden; };
   document.addEventListener("click", function (e) { if (!e.target.closest("#addMenu")) closeAddMenu(); });
   $("addMenu").addEventListener("click", function (e) {
     var b = e.target.closest("[data-add]"); if (!b) return; closeAddMenu();
     if (b.dataset.add === "cam") $("cam").click();
     else if (b.dataset.add === "file") $("file").click();
-    else if (b.dataset.add === "draw") { drawMode = true; updateDraw(); toast("وضع الرسم: اكتب وصف الصورة ثم أرسل."); input.focus(); }
+    else if (b.dataset.add === "search") { searchMode = true; drawMode = false; updateDraw(); updateSearch(); toast("وضع البحث: اكتب سؤالك ثم أرسل."); input.focus(); }
+    else if (b.dataset.add === "draw") { drawMode = true; searchMode = false; updateDraw(); toast("وضع الرسم: اكتب وصف الصورة ثم أرسل."); input.focus(); }
   });
   function pickFiles() { var fs = Array.prototype.slice.call(this.files); this.value = ""; addFiles(fs); }
   $("file").onchange = pickFiles; $("cam").onchange = pickFiles;
@@ -588,6 +654,8 @@
   document.addEventListener("visibilitychange", function () { if (document.hidden && rec && rec.state === "recording") endRecording(false); });
 
   /* ---------- توليد الصور ---------- */
+  var searchMode = false;
+  function updateSearch() { if (!workerUrl()) searchMode = false; input.placeholder = searchMode ? "ما الذي تريد البحث عنه؟" : (drawMode ? "صف الصورة التي تريد رسمها..." : "اكتب رسالتك..."); renderTray(); }
   var drawMode = false;
   function updateDraw() { if (!workerUrl()) drawMode = false; input.placeholder = drawMode ? "صف الصورة التي تريد رسمها..." : "اكتب رسالتك..."; renderTray(); }
   async function shrink(dataUrl, side) {
@@ -642,6 +710,8 @@
   $("thread").addEventListener("click", function (e) {
     var cp = e.target.closest("[data-copy]");
     if (cp) { copyText(cp.closest("pre").querySelector("code").textContent); cp.innerHTML = ic("check") + " تم"; setTimeout(function () { cp.textContent = "نسخ"; }, 1300); return; }
+    var sv = e.target.closest("[data-save]");
+    if (sv) { saveCode(sv.closest("pre").querySelector("code").textContent, sv.dataset.lang); return; }
     var act = e.target.closest("[data-act]"); if (!act || busy) return;
     var c = cur(), idx = +act.closest(".msg").dataset.idx;
     if (act.dataset.act === "copy") { copyText(c.messages[idx].content); setAct(act, "check", "تم النسخ"); act.classList.add("on"); setTimeout(function () { setAct(act, "copy", "نسخ"); act.classList.remove("on"); }, 1400); }
@@ -662,6 +732,16 @@
     }
   });
 
+  // حفظ الكود: في التطبيق عبر قائمة المشاركة (حفظ في الملفات/إرسال)، وفي المتصفح كتنزيل ملف
+  function saveCode(code, lang) {
+    var ext = EXT[(lang || "").toLowerCase()] || "txt", name = "nma-code." + ext, sh = plug("Share");
+    if (sh && sh.share) { sh.share({ title: name, text: code, dialogTitle: "حفظ الكود" }).catch(function () { /* أُلغيت */ }); return; }
+    try {
+      var a = document.createElement("a"), u = URL.createObjectURL(new Blob([code], { type: "text/plain;charset=utf-8" }));
+      a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(u); }, 4000);
+      toast("تم حفظ الملف: " + name);
+    } catch (e) { copyText(code); toast("تم نسخ الكود."); }
+  }
   function copyText(t) {
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).catch(function () { legacyCopy(t); });
     else legacyCopy(t);
@@ -687,7 +767,7 @@
     }
     $("nameStatus").textContent = ""; $("nameStatus").className = "";
     $("delBox").hidden = true; $("delPass").value = ""; $("delErr").hidden = true;
-    $("about").value = settings.about || ""; $("tone").value = settings.tone || "";
+    $("about").value = settings.about || ""; $("tone").value = settings.tone || ""; $("lang").value = settings.lang || "auto";
     paintTheme(); updateVoiceBtn();
   }
   function openSettings() { if ($("settings").classList.contains("open")) return; if (layers.length && layers[layers.length - 1].el === $("sidebar")) closeTop(); fillSettings(); openLayer($("settings")); }
@@ -701,6 +781,7 @@
   $("autoSpeak").onclick = function () { setAutoSpeak(!settings.autoSpeak, true); };
   $("about").addEventListener("input", function () { settings.about = this.value.slice(0, 600); saveSettings(); });
   $("tone").addEventListener("change", function () { settings.tone = this.value; saveSettings(); });
+  $("lang").addEventListener("change", function () { settings.lang = this.value; saveSettings(); });
   $("nameSave").onclick = async function () {
     var n = $("nameEdit").value.trim().replace(/\s+/g, " "), st = $("nameStatus"), b = this;
     if (!n) { st.textContent = "اكتب اسمًا."; st.className = "bad"; return; }
@@ -902,6 +983,7 @@
       if (m.error) o.error = { message: m.error.message, kind: m.error.kind };
       if (m.attachments) o.attachments = m.attachments.map(function (a) { return a.kind === "image" ? { kind: "image", name: a.name, mime: a.mime } : { kind: a.kind, name: a.name, text: a.text }; });
       if (m.genImage) o.genImage = { prompt: m.genImage.prompt };
+      if (m.sources) o.sources = m.sources.slice(0, 6).map(function (x) { return { title: String(x.title || "").slice(0, 80), url: x.url }; });
       return o;
     });
     var data = JSON.stringify(msgs);

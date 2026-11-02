@@ -49,6 +49,9 @@ f.onload = async () => {
       results.systemRule = await fetch("/api/_last").then(r => r.json()).then(j => /base64/.test(j.messages[0].content));
       results.quote = !!b.querySelector("blockquote");
       results.codeBlock = !!b.querySelector("pre code") && /print\("hi"\)/.test(b.querySelector("pre code").textContent);
+      results.codeHighlighted = !!b.querySelector("pre code .tk-fn") && !!b.querySelector("pre code .tk-s");
+      results.codeInlineTokens = Array.from(b.querySelectorAll("pre code [class^=tk-]")).every(e => getComputedStyle(e).display === "inline") && b.querySelector("pre code").getBoundingClientRect().height < 110;
+      results.codeSaveBtn = !!b.querySelector("pre [data-save]") && !!b.querySelector("pre [data-copy]");
       results.noDevUI = !d.getElementById("provider") && !d.getElementById("apiKey") && !/(مفتاح API|Gemini|Groq|OpenRouter|مزوّد|Ollama)/.test(d.body.textContent);
       results.rawHtmlEscaped = !b.querySelector("b") && /<b>not bold<\/b>/.test(b.textContent);
       results.titleSet = $("title").textContent.indexOf("اشرح") === 0;
@@ -247,7 +250,7 @@ f.onload = async () => {
     }
     if (S === "addmenu") {
       $("attach").click(); await sleep(400);
-      results.menuIcons = d.querySelectorAll("#addMenu svg.i").length === 3;
+      results.menuIcons = d.querySelectorAll("#addMenu svg.i").length === 4;
     }
     if (S === "attach") {
       const cv = d.createElement("canvas"); cv.width = 2400; cv.height = 1800;
@@ -260,7 +263,7 @@ f.onload = async () => {
       $("file").files = dt.files; $("file").dispatchEvent(new w.Event("change"));
       await until(() => d.querySelectorAll("#tray .att").length === 2, 5000);
       results.trayHasTwo = d.querySelectorAll("#tray .att").length === 2;
-      results.pdfRejected = /PDF/.test((d.querySelector(".toast") || {}).textContent || "");
+      results.pdfHandled = Array.from(d.querySelectorAll(".toast")).some(t => /doc\.pdf/.test(t.textContent));
       $("input").value = "ما في الصورة وما الملف؟"; $("input").dispatchEvent(new w.Event("input"));
       $("send").click();
       await until(() => $("send").classList.contains("stop"), 1500);
@@ -279,6 +282,45 @@ f.onload = async () => {
       const sa = saved[0].messages[0].attachments;
       results.persistNoData = sa.every(a => !a.data) && sa.some(a => a.kind === "image" && a.thumb);
       results.titleFromText = $("title").textContent.indexOf("ما في") === 0;
+    }
+    if (S === "features") {
+      // 1) لغة الردود (الدارجة) + تاريخ اليوم في التعليمات
+      $("openSettingsSb").click(); await sleep(300);
+      $("lang").value = "darija"; $("lang").dispatchEvent(new w.Event("change"));
+      results.langSaved = JSON.parse(localStorage.getItem("nma.settings")).lang === "darija";
+      $("closeSettings").click(); await sleep(300);
+      // 2) وضع البحث من قائمة +
+      $("attach").click(); await sleep(300);
+      results.searchInMenu = !!d.querySelector('#addMenu [data-add="search"]') && !d.getElementById("addSearch").hidden;
+      d.querySelector('#addMenu [data-add="search"]').click(); await sleep(200);
+      results.searchChip = !!d.querySelector("#tray .att.mode") && /بحث/.test($("tray").textContent);
+      await ask("أخبار اليوم");
+      const j = await fetch("/api/_last").then(r => r.json());
+      results.searchFlagSent = j.search === true;
+      results.darijaInSystem = /الدارجة المغربية/.test(j.messages[0].content) && /تاريخ اليوم: \d{4}-\d\d-\d\d/.test(j.messages[0].content);
+      const links = Array.from(d.querySelectorAll(".msg.bot .sources a"));
+      results.sourcesShown = links.length === 2 && links[0].href === "https://example.com/a" && links[0].rel.indexOf("noopener") >= 0;
+      results.searchChipCleared = !d.querySelector("#tray .att.mode");
+      const saved = JSON.parse(localStorage.getItem("nma.chats"))[0].messages;
+      results.sourcesPersisted = Array.isArray(saved[1].sources) && saved[1].sources.length === 2 && saved[0].search === true;
+      // السؤال التالي بلا بحث
+      await ask("شكرًا");
+      results.searchOneShot = (await fetch("/api/_last").then(r => r.json())).search !== true;
+      // 3) رفع docx وقراءته داخل الجهاز
+      const bin = Uint8Array.from(atob("UEsDBBQAAAAIAAAAAACaQq8yWAAAAHUAAAARAAAAd29yZC9kb2N1bWVudC54bWyzKbdKyU8uzU3NK7GzKbdKyk+pBNEFIKIIRJTY3Vh1s+nGxptdNzYq3Fh+s+Vm640VQM7OG8tvrLJSMDQ1MFC4sR4o336z1UYfpB5EFoHJAjAJMVMfySIAUEsBAhQAFAAAAAgAAAAAAJpCrzJYAAAAdQAAABEAAAAAAAAAAAAAAAAAAAAAAHdvcmQvZG9jdW1lbnQueG1sUEsFBgAAAAABAAEAPwAAAIcAAAAAAA=="), c => c.charCodeAt(0));
+      const dt = new w.DataTransfer(); dt.items.add(new w.File([bin], "تقرير.docx", { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }));
+      $("file").files = dt.files; $("file").dispatchEvent(new w.Event("change"));
+      await until(() => d.querySelectorAll("#tray .att").length === 1, 4000);
+      results.docxInTray = d.querySelectorAll("#tray .att").length === 1;
+      await ask("لخّص الملف");
+      const um = (await fetch("/api/_last").then(r => r.json())).messages.slice(-1)[0];
+      const ut = typeof um.content === "string" ? um.content : um.content.map(p => p.text || "").join(" ");
+      results.docxTextSent = /تقرير\.docx/.test(ut) && /تقرير المبيعات: 1500 درهم/.test(ut);
+      // 4) حفظ الكود عبر قائمة المشاركة في التطبيق
+      let shared = null; w.Capacitor = { Plugins: { Share: { share: async o => { shared = o; } } } };
+      await ask("اشرح لي الذكاء الاصطناعي");
+      d.querySelector("pre [data-save]").click(); await sleep(150);
+      results.codeSaved = !!shared && shared.title === "nma-code.py" && /print\("hi"\)/.test(shared.text);
     }
     if (S === "builtin") {
       results.noSetupCard = !d.querySelector(".setup");
@@ -325,7 +367,7 @@ f.onload = async () => {
       // وضع الرسم
       $("attach").click();
       results.menuOpen = !$("addMenu").hidden;
-      results.menuItems = d.querySelectorAll("#addMenu [data-add]").length === 3 && !$("addDraw").hidden;
+      results.menuItems = d.querySelectorAll("#addMenu [data-add]").length === 4 && !$("addDraw").hidden;
       d.querySelector('[data-add="draw"]').click();
       results.drawOn = !!d.querySelector("#tray .att.mode") && $("addMenu").hidden;
       await ask("ارسم لي قطة تلبس نظارات");
