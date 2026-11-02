@@ -31,8 +31,8 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.includes("service_accounts/v1/jwk")) { calls.push({ prov: "jwks" }); return new Response(JSON.stringify({ keys: jwks }), { status: 200 }); }
   if (u.includes("accounts:signInWithIdp")) { calls.push({ prov: "idp", url: u, body }); return idpReply(body); }
   if (u.includes("oauth2.googleapis.com/token")) { calls.push({ prov: "google", url: u, form: String(init.body) }); return googleReply(); }
-  const prov = u.includes("groq.com") ? "groq" : u.includes("googleapis.com") ? "gemini" : u.includes("openrouter.ai") ? "openrouter" : "?";
-  calls.push({ prov, url: u, auth: (init.headers || {}).authorization, body });
+  const prov = u.includes("anthropic.com") ? "anthropic" : u.includes("groq.com") ? "groq" : u.includes("googleapis.com") ? "gemini" : u.includes("openrouter.ai") ? "openrouter" : "?";
+  calls.push({ prov, url: u, auth: (init.headers || {}).authorization, key: (init.headers || {})["x-api-key"], body });
   const b = behavior[prov];
   if (!b) return new Response("{}", { status: 500 });
   if (u.endsWith("/audio/transcriptions")) return b.stt ? b.stt(init.body) : new Response("{}", { status: 500 });
@@ -362,6 +362,31 @@ async function t(name, fn) {
     // السقف: 6 طلبات بحث في الدقيقة لنفس المستخدم
     let last; for (let i = 0; i < 7; i++) last = await handle(req({ messages: m2, search: true }, "5.5.5.8"), ENV);
     assert.strictEqual(last.status, 429);
+  });
+
+  await t("صور مع Claude: يُستدعى أولًا بصيغة Messages، يُحوَّل البث، وعند الفشل ينتقل إلى Gemini (pro ثم flash)", async () => {
+    resetCaches();
+    const img = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const vm = [{ role: "system", content: "قواعد" }, { role: "user", content: [{ type: "text", text: "ماذا في الصورة؟" }, { type: "image_url", image_url: { url: img } }] }];
+    let ok = true;
+    const anth = () => ok ? new Response('event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"قطة"}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n', { status: 200, headers: { "content-type": "text/event-stream" } }) : new Response("{}", { status: 529 });
+    behavior = { anthropic: { chat: anth }, gemini: { models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash-lite"], chat: b => sse("من " + b.model) } };
+    const env2 = { ...ENV, ANTHROPIC_API_KEY: "sk-ant-SECRET4" };
+    const r = await handle(req({ messages: vm }, "6.6.6.1"), env2), txt = await r.text();
+    assert.strictEqual(r.headers.get("x-nma-upstream"), "claude"); assert.ok(txt.includes("قطة") && txt.trim().endsWith("[DONE]"));
+    const c = calls.find(x => x.prov === "anthropic");
+    assert.strictEqual(c.key, "sk-ant-SECRET4"); assert.strictEqual(c.body.system, "قواعد"); assert.strictEqual(c.body.stream, true);
+    const blocks = c.body.messages[0].content; assert.strictEqual(c.body.messages[0].role, "user");
+    assert.ok(blocks.some(b => b.type === "text") && blocks.some(b => b.type === "image" && b.source.type === "base64" && b.source.media_type === "image/png"));
+    assert.ok(!txt.includes("sk-ant-SECRET4"));
+    // ازدحام Claude -> Gemini: pro أولًا
+    ok = false; calls.length = 0;
+    const r2 = await handle(req({ messages: vm }, "6.6.6.2"), env2), t2 = await r2.text();
+    assert.strictEqual(r2.headers.get("x-nma-upstream"), "gemini"); assert.ok(t2.includes("gemini-2.5-pro"));
+    // نص بلا صور لا يمرّ على Claude، وبلا مفتاح Claude لا يُستدعى
+    calls.length = 0; behavior.groq = { models: ["openai/gpt-oss-120b"], chat: () => sse("نص") };
+    await handle(req({ messages: msgs }, "6.6.6.3"), env2); assert.ok(!calls.some(x => x.prov === "anthropic"));
+    ok = true; calls.length = 0; await handle(req({ messages: vm }, "6.6.6.4"), ENV); assert.ok(!calls.some(x => x.prov === "anthropic"));
   });
 
   console.log(`\n${pass} اختبارات ناجحة` + (process.exitCode ? " — مع إخفاقات" : ""));

@@ -31,6 +31,7 @@
 | `GROQ_API_KEY` | مفتاح Groq |
 | `GEMINI_API_KEY` | مفتاح Gemini |
 | `OPENROUTER_API_KEY` | مفتاح OpenRouter |
+| `ANTHROPIC_API_KEY` | (اختياري) مفتاح Claude: يُستعمل لتحليل الصور أولًا |
 
 **5) شغّل البناء:** تبويب **Actions** ← **Build APK** ← **Run workflow**. يُنشر الخادم الوسيط تلقائيًا، ويُحقن عنوانه في التطبيق، ويُبنى APK.
 

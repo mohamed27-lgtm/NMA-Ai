@@ -24,7 +24,7 @@ const UPSTREAMS = {
   gemini: {
     base: "https://generativelanguage.googleapis.com/v1beta/openai", keyVar: "GEMINI_API_KEY",
     accept: id => /^gemini/i.test(id), prefer: [/flash(?!.*lite)/i, /flash/i], sortDesc: true,
-    vision: { accept: id => /^gemini/i.test(id), prefer: [/flash(?!.*lite)/i, /flash/i] },
+    vision: { accept: id => /^gemini/i.test(id), prefer: [/pro/i, /flash(?!.*lite)/i, /flash/i] },
   },
   openrouter: {
     base: "https://openrouter.ai/api/v1", keyVar: "OPENROUTER_API_KEY",
@@ -73,7 +73,7 @@ async function resolveModels(name, env, vision) {
     .filter(id => !HIDE.test(id) && up.accept(id));
   if (up.sortDesc) ids.sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
   const out = [];
-  for (const re of up.prefer) for (const id of ids) if (re.test(id) && !out.includes(id)) out.push(id);
+  for (const re of up.prefer) { let k = 0; for (const id of ids) if (re.test(id) && !out.includes(id) && k++ < 2) out.push(id); }
   for (const id of ids) if (!out.includes(id)) out.push(id);
   if (!out.length) throw Object.assign(new Error("no model"), { status: 404 });
   const top = out.slice(0, 4);
@@ -107,6 +107,53 @@ async function cfChat(env, vision, messages, temperature, maxTokens) {
     } catch (e) { if (/limit|capacity|quota|429|neurons/i.test(String(e && e.message || e))) rate = true; }
   }
   return { error: rate ? 429 : 503 };
+}
+
+/* Claude (Anthropic) لتحليل الصور: واجهة Messages الأصلية، يُحوَّل بثها إلى صيغة OpenAI.
+   اختياري: يعمل فقط إن وُجد ANTHROPIC_API_KEY، وعند أي فشل أو ازدحام ننتقل للمزوّدين الآخرين. */
+function toAnthropic(messages) {
+  const system = [], out = [];
+  for (const m of messages) {
+    const blocks = [];
+    if (typeof m.content === "string") { if (m.content) blocks.push({ type: "text", text: m.content }); }
+    else for (const p of m.content) {
+      if (p.type === "text") { if (p.text) blocks.push({ type: "text", text: p.text }); }
+      else { const mm = /^data:([^;]+);base64,(.+)$/.exec(p.image_url.url); if (mm) blocks.push({ type: "image", source: { type: "base64", media_type: mm[1], data: mm[2] } }); }
+    }
+    if (m.role === "system") { for (const b of blocks) system.push(b.text); continue; }
+    if (!blocks.length) continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.role === m.role) prev.content.push(...blocks); else out.push({ role: m.role, content: blocks });
+  }
+  while (out.length && out[0].role !== "user") out.shift();
+  return { system: system.join("\n\n") || undefined, messages: out };
+}
+function anthropicToOpenAI(stream) {
+  const dec = new TextDecoder(), enc = new TextEncoder();
+  let buf = "";
+  const line = (ctl, l) => {
+    l = l.trim(); if (!l.startsWith("data:")) return;
+    let j; try { j = JSON.parse(l.slice(5).trim()); } catch (e) { return; }
+    if (j.type === "content_block_delta" && j.delta && j.delta.type === "text_delta" && j.delta.text) ctl.enqueue(enc.encode("data: " + JSON.stringify({ choices: [{ delta: { content: j.delta.text } }] }) + "\n\n"));
+  };
+  return stream.pipeThrough(new TransformStream({
+    transform(chunk, ctl) { buf += dec.decode(chunk, { stream: true }); const parts = buf.split("\n"); buf = parts.pop(); parts.forEach(l => line(ctl, l)); },
+    flush(ctl) { if (buf) line(ctl, buf); ctl.enqueue(enc.encode("data: [DONE]\n\n")); },
+  }));
+}
+async function claudeChat(env, messages, maxTokens) {
+  if (!env.ANTHROPIC_API_KEY) return null;
+  const { system, messages: msgs } = toAnthropic(messages);
+  if (!msgs.length) return null;
+  try {
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST", headers: { "content-type": "application/json", "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model: env.ANTHROPIC_MODEL || "claude-sonnet-5-5", max_tokens: maxTokens, stream: true, system, messages: msgs }),
+    });
+    if (res.ok && res.body) return new Response(anthropicToOpenAI(res.body), { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", "x-nma-upstream": "claude", ...CORS } });
+    try { await res.body.cancel(); } catch (e) { /* تجاهل */ }
+  } catch (e) { /* شبكة */ }
+  return null;
 }
 
 /* بحث الإنترنت: Gemini مع أداة google_search (لا مفتاح إضافي). يُحوَّل البث إلى صيغة OpenAI،
@@ -262,7 +309,7 @@ async function diag(env) {
   if (Date.now() - lastDiag < 20000) return json(429, "انتظر 20 ثانية بين كل فحص.");
   lastDiag = Date.now();
   const clean = t => String(t || "").replace(/(AIza|sk-[a-z]*-?|gsk_)[A-Za-z0-9_-]+/g, "***").slice(0, 160);
-  const out = { providers: {}, cloudflare: { ai: !!env.AI } };
+  const out = { providers: {}, cloudflare: { ai: !!env.AI }, claude: { key: !!env.ANTHROPIC_API_KEY } };
   for (const name of Object.keys(UPSTREAMS)) {
     const up = UPSTREAMS[name];
     if (!env[up.keyVar]) { out.providers[name] = { key: false }; continue; }
@@ -333,7 +380,7 @@ export async function handle(req, env) {
 
   let providers = order(env);
   if (clean.vision) providers = ["gemini", "groq", "openrouter"].filter(n => providers.includes(n));   // الرؤية: Gemini أولًا
-  if (!providers.length && !env.AI) return json(503, "الخدمة غير مهيأة بعد (لا توجد مفاتيح).");
+  if (!providers.length && !env.AI && !env.ANTHROPIC_API_KEY) return json(503, "الخدمة غير مهيأة بعد (لا توجد مفاتيح).");
 
   const temperature = Math.min(1.5, Math.max(0, typeof body.temperature === "number" ? body.temperature : 0.7));
   const maxTokens = Math.min(LIMITS.maxTokens, Math.max(1, Number(body.max_tokens) || LIMITS.defaultTokens));
@@ -343,6 +390,11 @@ export async function handle(req, env) {
     if (searchLimited(ip)) return json(429, "طلبات بحث كثيرة. انتظر قليلًا ثم حاول.", { "retry-after": "30" });
     const sr = await searchChat(env, messages, temperature, maxTokens);
     if (sr) return sr;
+  }
+
+  if (clean.vision && env.ANTHROPIC_API_KEY) {         // الصور: Claude أولًا إن توفّر مفتاحه
+    const cr = await claudeChat(env, messages, maxTokens);
+    if (cr) return cr;
   }
 
   let sawRate = false;
