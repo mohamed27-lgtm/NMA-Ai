@@ -5,10 +5,12 @@ const REPO = "me/NMA-Ai", ENV = { BRAIN_TOKEN: "ght_SECRET", BRAIN_REPO: REPO, O
 const OWNER = { id: "u1", email: "me@x.com", emailVerified: true };
 let gh; globalThis.fetch = (u, i) => { assert.ok(String(u).startsWith("https://api.github.com/"), "طلب غير متوقع: " + u); return gh.handle(u, i); };
 let pass = 0;
-async function t(name, fn) { gh = fakeGitHub(REPO, "ght_SECRET"); try { await fn(); pass++; console.log("  ✔", name); } catch (e) { console.log("  ✘", name, "\n    ", e && e.stack || e); process.exitCode = 1; } }
+let reset = () => {};
+async function t(name, fn) { reset(); gh = fakeGitHub(REPO, "ght_SECRET"); try { await fn(); pass++; console.log("  ✔", name); } catch (e) { console.log("  ✘", name, "\n    ", e && e.stack || e); process.exitCode = 1; } }
 
 (async () => {
   const W = await import(pathToFileURL(path.join(__dirname, "../worker/src/brain.js")).href);
+  reset = W.resetPrivacy;
   const { handle } = await import(pathToFileURL(path.join(__dirname, "../worker/src/index.js")).href);
   const call = async (p, body, user = OWNER, env = ENV) => {
     const url = new URL("https://w.test/v1/brain" + p), res = await W.handleBrain(new Request(url, body ? { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) } : {}), env, url, user, {});
@@ -57,9 +59,15 @@ async function t(name, fn) { gh = fakeGitHub(REPO, "ght_SECRET"); try { await fn
   });
   await t("أخطاء GitHub: رمز منتهٍ، بلا صلاحية، وقائمة مقتطعة لا تُعامل كحذف. ولا يتسرّب الرمز", async () => {
     let r = await call("", null, OWNER, { ...ENV, BRAIN_TOKEN: "ght_OLD" }); assert.strictEqual(r.status, 502); assert.ok(/BRAIN_TOKEN/.test(r.txt) && !/ght_/.test(r.txt));
-    gh.perms = false; r = await call(""); assert.strictEqual(r.status, 502); assert.ok(/صلاحية/.test(r.txt)); gh.perms = true;
+    W.resetPrivacy(); gh.perms = false; r = await call(""); assert.strictEqual(r.status, 502); assert.ok(/صلاحية/.test(r.txt)); gh.perms = true;
     await call("/commit", { put: [{ path: "memory.md", content: "x" }] }); gh.truncated = true;
     assert.strictEqual((await call("")).status, 503);
+  });
+  await t("مستودع عام: لا قراءة ولا كتابة إطلاقًا. ومستودع فارغ: رسالة واضحة", async () => {
+    gh.private = false;
+    for (const r of [await call(""), await call("/commit", { put: [{ path: "memory.md", content: "سر" }] }), await call("/file?sha=" + "a".repeat(40))]) { assert.strictEqual(r.status, 502); assert.ok(/عام/.test(r.txt)); }
+    assert.strictEqual(gh.blobs.size, 0); assert.ok(gh.log.every(x => x === "GET /repos/" + REPO));
+    gh.private = true; gh.empty = true; const e = await call("/commit", { put: [{ path: "memory.md", content: "x" }] }); assert.strictEqual(e.status, 502); assert.ok(/README/.test(e.txt));
   });
   await t("الذاكرة: التقاط «تذكّر أن» دون الخلط مع الأسئلة، والأسرار مرفوضة، والتنسيق عكوس", async () => {
     assert.strictEqual(B.factFrom("تذكّر أن اسمي محمد"), "اسمي محمد"); assert.strictEqual(B.factFrom("تذكر: أبرمج بـ Flutter"), "أبرمج بـ Flutter");

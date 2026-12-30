@@ -1,4 +1,5 @@
-/* دماغ المالك في GitHub: محادثاته وذاكرته وملفاته المعرفية، في فرع مستقل (brain) من مستودعه الخاص.
+/* دماغ المالك في GitHub: محادثاته وذاكرته وملفاته المعرفية، في فرع brain من مستودع خاص منفصل عن الكود (BRAIN_REPO).
+   - يرفض القراءة والكتابة إن كان مستودع الدماغ عامًا، كي لا تُنشر المحادثات بالخطأ.
    - صاحب المشروع وحده يصل إليه: حساب Firebase ببريد مفعّل يطابق OWNER_EMAIL. بلا حسابات أو بلا OWNER_EMAIL يبقى مغلقًا.
    - رمز GitHub (BRAIN_TOKEN) يبقى سرًّا في الخادم ولا يصل إلى التطبيق.
    - المسارات محصورة: chats/<id>~<updated>.json و knowledge/<name>.(md|txt) و memory.md
@@ -29,16 +30,22 @@ async function gh(env, path, init = {}, ok404) {
   if (res.ok || (ok404 && res.status === 404) || (init.soft && init.soft.includes(res.status))) return res;
   try { await res.body.cancel(); } catch (e) { /* تجاهل */ }
   if (res.status === 401) throw fail(502, "رمز GitHub غير صالح أو انتهت صلاحيته. جدّد السر BRAIN_TOKEN.");
+  if (res.status === 409) throw fail(502, "مستودع الدماغ فارغ. أضف إليه ملف README من موقع GitHub ثم أعد المحاولة.");
   if (res.status === 429 || (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0")) throw fail(429, "بلغنا حد GitHub مؤقتًا. حاول بعد قليل.");
   if (res.status === 403 || res.status === 404) throw fail(502, "رمز GitHub لا يملك صلاحية Contents (قراءة وكتابة) على المستودع.");
   throw fail(503, "تعذّر الوصول إلى GitHub مؤقتًا.");
 }
 
+const privacy = new Map();                 // المستودع -> وقت آخر تأكد من أنه خاص
+async function assertPrivate(env) {
+  if (Date.now() - (privacy.get(env.BRAIN_REPO) || 0) < 60000) return;
+  if ((await (await gh(env, "")).json()).private !== true) throw fail(502, "مستودع الدماغ عام! اجعله خاصًا أولًا: لن أحفظ فيه بياناتك وهو مكشوف.");
+  privacy.set(env.BRAIN_REPO, Date.now());
+}
+export function resetPrivacy() { privacy.clear(); }
 async function headSha(env) {
   const res = await gh(env, "/git/ref/heads/" + BRANCH, {}, true);
-  if (res.status !== 404) return (await res.json()).object.sha;
-  await gh(env, "");                       // يميّز «الفرع غير موجود» عن «لا صلاحية»
-  return null;
+  return res.status === 404 ? null : (await res.json()).object.sha;
 }
 async function createBranch(env) {
   const tree = await (await gh(env, "/git/trees", { method: "POST", body: { tree: [{ path: "README.md", mode: "100644", type: "blob", content: README }] } })).json();
@@ -78,6 +85,7 @@ export async function handleBrain(req, env, url, user, cors) {
   if (!owner) return err(403, "هذه الميزة لصاحب المشروع فقط.");
   if (!brainConfigured(env)) return err(503, "التخزين في GitHub غير مضبوط بعد.");
   try {
+    await assertPrivate(env);              // ويميّز أيضًا «الفرع غير موجود» عن «لا صلاحية»
     if (path === "" && req.method === "GET") return out(200, { owner, enabled: true, files: await listAt(env, await headSha(env)) });
     if (path === "/file" && req.method === "GET") {
       const sha = url.searchParams.get("sha") || "";

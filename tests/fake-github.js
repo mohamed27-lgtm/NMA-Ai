@@ -2,7 +2,7 @@
 const crypto = require("crypto");
 const sha1 = x => crypto.createHash("sha1").update(x).digest("hex");
 module.exports = function fakeGitHub(repo, token) {
-  const g = { blobs: new Map(), trees: new Map(), commits: new Map(), ref: null, log: [], beforePatch: null, perms: true, truncated: false };
+  const g = { blobs: new Map(), trees: new Map(), commits: new Map(), ref: null, log: [], beforePatch: null, perms: true, truncated: false, private: true, empty: false };
   const J = (s, o, h) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json", ...(h || {}) } });
   const putBlob = c => { const s = sha1("blob" + c); g.blobs.set(s, c); return s; };
   const putTree = m => { const s = sha1("tree" + JSON.stringify([...m].sort())); g.trees.set(s, m); return s; };
@@ -17,7 +17,8 @@ module.exports = function fakeGitHub(repo, token) {
     if (!h.get("user-agent")) return J(403, { message: "UA" });
     if (!u.pathname.startsWith("/repos/" + repo) || !g.perms) return J(404, { message: "Not Found" });
     const p = u.pathname.slice(("/repos/" + repo).length); let x;
-    if (p === "") return J(200, { private: true });
+    if (p === "") return J(200, { private: g.private });
+    if (g.empty) return J(409, { message: "Git Repository is empty." });
     if (p === "/git/ref/heads/brain") return g.ref ? J(200, { object: { sha: g.ref } }) : J(404, {});
     if (p === "/git/refs" && m === "POST") { if (g.ref) return J(422, { message: "exists" }); g.ref = b.sha; return J(201, {}); }
     if (p === "/git/refs/heads/brain" && m === "PATCH") {

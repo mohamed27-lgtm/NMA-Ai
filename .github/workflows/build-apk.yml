@@ -25,7 +25,7 @@ jobs:
       FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
       BRAIN_TOKEN: ${{ secrets.BRAIN_TOKEN }}
       OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
-      BRAIN_REPO: ${{ github.repository }}
+      BRAIN_REPO: ${{ vars.BRAIN_REPO || format('{0}/nibras-brain', github.repository_owner) }}   # مستودع خاص منفصل عن الكود
     steps:
       - uses: actions/checkout@v4
 
