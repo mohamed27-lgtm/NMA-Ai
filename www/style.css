@@ -308,3 +308,13 @@ button.row:hover{background:var(--side)}
 .sources .slabel .i{width:14px;height:14px}
 .sources a{font-size:12px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;color:var(--brand);text-decoration:none;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr}
 .sources a:hover{background:color-mix(in srgb,var(--brand) 10%,transparent)}
+
+/* الدماغ: الذاكرة والملفات المعرفية */
+.blist{list-style:none;margin:0;padding:0;display:grid}
+.blist:empty{display:none}
+.blist li{display:flex;align-items:center;gap:8px;min-height:44px;border-bottom:1px solid var(--line);font-size:15px}
+.blist li>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.blist li>button{min-width:44px;min-height:44px;color:var(--muted);display:grid;place-items:center;font-size:13px}
+.blist li>button .i{width:18px;height:18px}
+.sources .kfile{font-size:12px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;color:var(--muted);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#brainStatus:empty{display:none}

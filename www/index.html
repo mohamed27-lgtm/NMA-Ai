@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f6f8fd">
-<title>NMA-Ai</title>
+<title>نبراس</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
 <aside class="sidebar" id="sidebar" aria-label="المحادثات">
   <div class="sb-head">
-    <div class="brand"><span class="logo" aria-hidden="true"></span><b class="wm">nma<span>-ai</span></b></div>
+    <div class="brand"><span class="logo" aria-hidden="true"></span><b class="wm">نبراس</b></div>
     <button class="new-chat" id="newChatSb" type="button"><span data-ic="plus" aria-hidden="true"></span> محادثة جديدة</button>
     <input class="search" id="chatSearch" type="search" placeholder="ابحث في المحادثات" aria-label="بحث في المحادثات" autocomplete="off">
   </div>
@@ -19,7 +19,7 @@
   <div class="sb-foot">
     <button class="user-card" id="openSettingsSb" type="button" aria-label="الإعدادات والحساب">
       <span class="avatar brandimg" id="sbAvatar" aria-hidden="true"></span>
-      <span class="ucol"><b id="sbName">NMA-Ai</b><small id="sbEmail">الإعدادات</small></span>
+      <span class="ucol"><b id="sbName">نبراس</b><small id="sbEmail">الإعدادات</small></span>
     </button>
   </div>
 </aside>
@@ -128,6 +128,25 @@
         </div>
       </section>
 
+      <section class="group" id="brainSec" hidden>
+        <h3>الدماغ (GitHub)</h3>
+        <p class="note">محادثاتك وذاكرتك وملفاتك محفوظة في فرع <bdi dir="ltr">brain</bdi> من مستودعك الخاص. حذف الحساب لا يحذفها من هناك.</p>
+        <div class="field">
+          <label for="memNew">ما أتذكره عنك</label>
+          <ul class="blist" id="memList"></ul>
+          <div class="with-btn"><input id="memNew" maxlength="300" placeholder="مثال: أبرمج بـ Flutter وأعمل على لعبة"><button class="btn ghost" id="memAdd" type="button">إضافة</button></div>
+          <small>أو اكتب في المحادثة: «تذكّر أن…»</small>
+        </div>
+        <div class="field">
+          <label for="knowAdd">الملفات التي أتعلم منها</label>
+          <ul class="blist" id="knowList"></ul>
+          <button class="btn ghost" id="knowAdd" type="button">إضافة ملفات</button>
+          <small>PDF وWord وExcel ونصوص وكود. أبحث فيها عند كل سؤال، فلا تضع فيها كلمات سر أو مفاتيح.</small>
+          <input type="file" id="knowFile" multiple hidden accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.js,.ts,.py,.html,.css,.xml,.yml,.yaml,.java,.kt,.dart,.c,.cpp,.cs,.go,.rs,.php,.sql,.sh,text/*">
+        </div>
+        <small id="brainStatus" role="status"></small>
+      </section>
+
       <section class="group">
         <h3>عام</h3>
         <div class="row static">
@@ -152,7 +171,7 @@
       <section class="group">
         <h3>حول</h3>
         <div class="row static"><span>الإصدار</span><span class="val">1.0</span></div>
-        <p class="note">NMA-Ai مساعد ذكي بالعربية. قد يخطئ، فتحقق من المعلومات المهمة. محادثاتك محفوظة على جهازك، وتتزامن بين أجهزتك عند تسجيل الدخول.</p>
+        <p class="note">نبراس مساعد ذكي بالعربية من مشروع NMA-Ai. قد يخطئ، فتحقق من المعلومات المهمة. محادثاتك محفوظة على جهازك، وتتزامن بين أجهزتك عند تسجيل الدخول.</p>
       </section>
     </div>
   </div>
@@ -213,6 +232,7 @@
 <script src="providers.js"></script>
 <script src="docs.js"></script>
 <script src="firebase.js"></script>
+<script src="brain.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

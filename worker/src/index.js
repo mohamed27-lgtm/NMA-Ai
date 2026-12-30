@@ -1,8 +1,9 @@
 import { authUser, handleAuth, authConfigured, googleConfigured } from "./auth.js";
+import { handleBrain, BRAIN_LIMITS } from "./brain.js";
 
 /* NMA-Ai proxy: Cloudflare Worker يحتفظ بمفاتيح المزوّدين سرًّا ويمرّر طلبات المحادثة.
    واجهة متوافقة مع OpenAI:  GET /v1/models  و  POST /v1/chat/completions
-   يجرّب المزوّدين بالترتيب (Groq ثم Gemini ثم OpenRouter) وينتقل للتالي عند الازدحام أو الخطأ. */
+   يجرّب المزوّدين بالترتيب (Gemini ثم Groq ثم OpenRouter) وينتقل للتالي عند الازدحام أو الخطأ. */
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -33,8 +34,12 @@ const UPSTREAMS = {
   },
 };
 
-const LIMITS = { searchPerMinute: 6, perMinute: 20,maxMessages: 60, maxChars: 64000, maxTokens: 2000, defaultTokens: 1500,
+const LIMITS = { searchPerMinute: 6, perMinute: 20,maxMessages: 60, maxChars: 64000, maxTokens: 2000,
   maxAudioBytes: 2500000, maxPrompt: 600, imagesPerMinute: 4, maxImages: 3, maxImageChars: 1500000, maxTotalImageChars: 4000000 };
+// سقف الرد لكل مزوّد: Gemini يتحمّل ملفات كود كاملة، وGroq المجاني يحسب السقف من حصة الدقيقة
+const MAX_OUT = { gemini: 16000, groq: 2000, openrouter: 4000 };
+const outCap = (name, asked) => { const top = MAX_OUT[name] || LIMITS.maxTokens; return Math.min(top, Math.max(1, Number(asked) || top)); };
+const brainHits = new Map();
 const IMG_URL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+\/=]+$/;
 const imgHits = new Map();
 const hits = new Map();          // ip -> [timestamps]  (على مستوى النسخة الواحدة من الـ Worker)
@@ -54,7 +59,7 @@ function limited(ip) {
 }
 
 function order(env) {
-  const names = (env.PROVIDER_ORDER || "groq,gemini,openrouter").split(",").map(s => s.trim()).filter(n => UPSTREAMS[n]);
+  const names = (env.PROVIDER_ORDER || "gemini,groq,openrouter").split(",").map(s => s.trim()).filter(n => UPSTREAMS[n]);
   return names.filter(n => env[UPSTREAMS[n].keyVar]);
 }
 
@@ -355,19 +360,25 @@ export async function handle(req, env) {
   if (url.pathname.startsWith("/auth/")) {
     return authConfigured(env) ? handleAuth(req, env, url, CORS) : json(404, "الحسابات غير مفعّلة في هذه النسخة.");
   }
+  const isBrain = url.pathname === "/v1/brain" || url.pathname.startsWith("/v1/brain/");
   const isChat = url.pathname === "/v1/chat/completions" && req.method === "POST";
   const isImg = url.pathname === "/v1/images/generations" && req.method === "POST";
   const isStt = url.pathname === "/v1/audio/transcriptions" && req.method === "POST";
-  if (!isChat && !isImg && !isStt) return json(404, "المسار غير موجود.");
+  if (!isChat && !isImg && !isStt && !isBrain) return json(404, "المسار غير موجود.");
 
   // عند تفعيل الحسابات: لا خدمة بلا تسجيل دخول، والحد يُحسب لكل مستخدم لا لكل عنوان
-  let ip = req.headers.get("cf-connecting-ip") || "unknown";
+  let ip = req.headers.get("cf-connecting-ip") || "unknown", user = null;
   if (authConfigured(env)) {
-    let user = null;
     try { user = await authUser(req, env); } catch (e) { return json(503, "خدمة الحسابات غير متاحة مؤقتًا."); }
     if (!user) return json(401, "سجّل الدخول للمتابعة.");
     if (!user.emailVerified) return json(403, "فعّل بريدك الإلكتروني أولًا للمتابعة.");
     ip = "u:" + user.id;
+  }
+  if (isBrain) {                                       // بلا حسابات: user = null فيبقى الدماغ مغلقًا
+    const now = Date.now(), arr = (brainHits.get(ip) || []).filter(t => now - t < 60000); arr.push(now); brainHits.set(ip, arr);
+    if (brainHits.size > 5000) brainHits.clear();
+    if (arr.length > BRAIN_LIMITS.perMinute) return json(429, "طلبات كثيرة خلال دقيقة. انتظر قليلًا.", { "retry-after": "30" });
+    return handleBrain(req, env, url, user, CORS);
   }
   if (isImg) return generateImage(req, env, ip);
   if (isStt) return transcribe(req, env, ip);
@@ -383,17 +394,17 @@ export async function handle(req, env) {
   if (!providers.length && !env.AI && !env.ANTHROPIC_API_KEY) return json(503, "الخدمة غير مهيأة بعد (لا توجد مفاتيح).");
 
   const temperature = Math.min(1.5, Math.max(0, typeof body.temperature === "number" ? body.temperature : 0.7));
-  const maxTokens = Math.min(LIMITS.maxTokens, Math.max(1, Number(body.max_tokens) || LIMITS.defaultTokens));
+  const cap = name => outCap(name, body.max_tokens);
   const messages = clean.messages;   // نمرّر الحقول المنقّاة فقط
 
   if (body.search === true && !clean.vision) {
     if (searchLimited(ip)) return json(429, "طلبات بحث كثيرة. انتظر قليلًا ثم حاول.", { "retry-after": "30" });
-    const sr = await searchChat(env, messages, temperature, maxTokens);
+    const sr = await searchChat(env, messages, temperature, cap("gemini"));
     if (sr) return sr;
   }
 
   if (clean.vision && env.ANTHROPIC_API_KEY) {         // الصور: Claude أولًا إن توفّر مفتاحه
-    const cr = await claudeChat(env, messages, maxTokens);
+    const cr = await claudeChat(env, messages, cap("claude"));
     if (cr) return cr;
   }
 
@@ -408,7 +419,7 @@ export async function handle(req, env) {
         const res = await fetch(up.base + "/chat/completions", {
           method: "POST",
           headers: { "content-type": "application/json", authorization: "Bearer " + env[up.keyVar] },
-          body: JSON.stringify({ model, messages, stream: true, temperature, max_tokens: maxTokens }),
+          body: JSON.stringify({ model, messages, stream: true, temperature, max_tokens: cap(name) }),
         });
         if (res.ok) {
           return new Response(res.body, {
@@ -423,7 +434,7 @@ export async function handle(req, env) {
       } catch (e) { /* شبكة: جرّب التالي */ }
     }
   }
-  const cf = await cfChat(env, clean.vision, messages, temperature, maxTokens);
+  const cf = await cfChat(env, clean.vision, messages, temperature, cap("cloudflare"));
   if (cf.stream) return new Response(cf.stream, { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", "x-nma-upstream": "cloudflare", ...CORS } });
   if (cf.error === 429) sawRate = true;
   return sawRate

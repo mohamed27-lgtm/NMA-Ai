@@ -354,11 +354,12 @@ async function t(name, fn) {
     assert.ok(c.url.includes("streamGenerateContent") && c.body.tools[0].google_search);
     assert.strictEqual(c.body.systemInstruction.parts[0].text, "قواعد"); assert.strictEqual(c.body.contents[0].role, "user");
     assert.ok(!c.url.includes("AIza_SECRET2"));                                  // المفتاح في الترويسة لا في الرابط
-    // بدون search: المسار العادي (Groq)
-    const r2 = await handle(req({ messages: m2 }, "5.5.5.6"), ENV); assert.strictEqual(r2.headers.get("x-nma-upstream"), "groq");
+    // بدون search: المسار العادي (Gemini أولًا) بلا أداة البحث
+    calls.length = 0; const r2 = await handle(req({ messages: m2 }, "5.5.5.6"), ENV); assert.strictEqual(r2.headers.get("x-nma-upstream"), "gemini");
+    const plain = calls.find(x => x.url.endsWith("/chat/completions")); assert.ok(!plain.body.tools); assert.strictEqual(plain.body.max_tokens, 16000);   // سقف Gemini يكفي ملفات كود كاملة
     // فشل البحث: محادثة عادية بدل خطأ
     fail = true; const r3 = await handle(req({ messages: m2, search: true }, "5.5.5.7"), ENV);
-    assert.strictEqual(r3.status, 200); assert.strictEqual(r3.headers.get("x-nma-upstream"), "groq"); fail = false;
+    assert.strictEqual(r3.status, 200); assert.strictEqual(r3.headers.get("x-nma-upstream"), "gemini"); fail = false;
     // السقف: 6 طلبات بحث في الدقيقة لنفس المستخدم
     let last; for (let i = 0; i < 7; i++) last = await handle(req({ messages: m2, search: true }, "5.5.5.8"), ENV);
     assert.strictEqual(last.status, 429);

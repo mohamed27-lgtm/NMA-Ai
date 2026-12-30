@@ -22,6 +22,12 @@ const REPLY = [
   "English line: *works* in mixed text <b>not bold</b>.\n",
 ].join("");
 
+// دماغ المالك: معالج الخادم الحقيقي فوق GitHub وهمي
+const gh = require("../fake-github.js")("me/x", "tok"), realFetch = globalThis.fetch;
+globalThis.fetch = (u, i) => String(u).startsWith("https://api.github.com/") ? gh.handle(u, i) : realFetch(u, i);
+const brainMod = import(require("url").pathToFileURL(path.join(ROOT, "worker", "src", "brain.js")).href);
+let ownerEmail = "";
+
 let lastBody = null, lastImg = null, authMode = false, tokN = 0, expireAll = false;
 const users = new Map(), docs = new Map(), mails = [];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -87,6 +93,14 @@ http.createServer(async (req, res) => {
       return J(200, { idToken: tokFor(u), refreshToken: "rt-" + u.uid, expiresIn: "3600", uid: u.uid, email: u.email, name: u.name, emailVerified: true });
     }
     return J(404, { error: { message: "no" } });
+  }
+  if (url.pathname === "/api/_owner") { if (url.searchParams.has("email")) ownerEmail = url.searchParams.get("email"); const ed = url.searchParams.get("edit"); if (ed) { const [p, c] = ed.split("|"); gh.edit(p, c || null); } return J(200, { files: gh.ref ? gh.files() : {}, commits: gh.commits.size }); }
+  if (url.pathname.startsWith("/api/v1/brain")) {
+    const u = userOf(bearer); if (!u || expireAll) return J(401, { error: { message: "سجّل الدخول للمتابعة." } });
+    let raw = ""; for await (const c of req) raw += c;
+    const real = new URL("http://x" + url.pathname.slice(4) + url.search), mod = await brainMod;
+    const r = await mod.handleBrain(new Request(real, { method: req.method, body: raw || undefined }), { BRAIN_TOKEN: "tok", BRAIN_REPO: "me/x", OWNER_EMAIL: ownerEmail }, real, { email: u.email, emailVerified: u.verified }, {});
+    res.writeHead(r.status, { "content-type": r.headers.get("content-type") }); return res.end(await r.text());
   }
   const protectedPath = /^\/api\/v1\/(chat\/completions|images\/generations|audio\/transcriptions)$/.test(url.pathname);
   if (authMode && protectedPath) {

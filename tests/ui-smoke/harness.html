@@ -16,7 +16,7 @@ else {                            // الخدمة المدمجة: لا إعدا�
 }
 
 const f = document.getElementById("f");
-fetch("/api/_authmode?on=" + (["auth", "verify", "reset"].includes(S) ? 1 : 0)).then(() => { f.src = "/www/index.html"; });
+fetch("/api/_authmode?on=" + (["auth", "verify", "reset", "brain"].includes(S) ? 1 : 0)).then(() => { f.src = "/www/index.html"; });
 let started = false;
 f.onload = async () => {
   if (started) return; started = true;
@@ -155,7 +155,7 @@ f.onload = async () => {
       // خروج: يمسح المحادثات والجلسة محليًا
       $("logout").click(); await sleep(400);
       results.loggedOut = !$("auth").hidden && !LS("nma.session") && LS("nma.chats").length === 0;
-      results.sidebarReset = $("sbName").textContent === "NMA-Ai";
+      results.sidebarReset = $("sbName").textContent === "نبراس";
       // دخول بكلمة خاطئة ثم صحيحة
       fill("", "ali@x.com", "wrong-pass"); await submit();
       results.loginWrong = /غير صحيحة/.test($("aErr").textContent) && !$("auth").hidden;
@@ -282,6 +282,63 @@ f.onload = async () => {
       const sa = saved[0].messages[0].attachments;
       results.persistNoData = sa.every(a => !a.data) && sa.some(a => a.kind === "image" && a.thumb);
       results.titleFromText = $("title").textContent.indexOf("ما في") === 0;
+    }
+    if (S === "brain") {
+      const own = async q => (await fetch("/api/_owner?" + (q || ""))).json(), hook = async q => (await fetch("/api/_fb?" + q)).json();
+      const LS = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+      const last = async () => (await fetch("/api/_last").then(r => r.json())).messages, chatFiles = f => Object.keys(f).filter(p => p.startsWith("chats/"));
+      const login = async (name, email) => {
+        $("aSwitch").click(); $("aName").value = name; $("aEmail").value = email; $("aPass").value = "pass-1234";
+        $("authForm").dispatchEvent(new w.Event("submit", { cancelable: true })); await until(() => !$("verifyPane").hidden, 3000);
+        const u = (await hook("verify=" + email)).users.find(x => x.email === email); return u.uid;
+      };
+      await until(() => !$("auth").hidden && !$("authBody").hidden, 4000); await own("email=me@x.com");
+      const uid = await login("محمد", "me@x.com");
+      await hook("seed=" + uid + "|old1|محادثة قديمة|" + (Date.now() - 9e6) + "|من Firestore");
+      $("vCheck").click(); await until(() => $("auth").hidden, 3000); await until(() => LS("nma.cloud") === "github", 5000);
+      for (let i = 0; i < 40 && !chatFiles((await own()).files).length; i++) await sleep(100);
+      let f = (await own()).files;
+      results.migrated = chatFiles(f).length === 1 && /old1~/.test(chatFiles(f)[0]) && /من Firestore/.test(f[chatFiles(f)[0]]);
+      results.firestoreKept = !!((await hook("")).docs[uid] || {}).old1;
+      // الذاكرة من المحادثة ثم استعمالها
+      await ask("تذكّر أن اسمي محمد وأبرمج بـ Dart"); for (let i = 0; i < 40 && !(await own()).files["memory.md"]; i++) await sleep(100);
+      results.memorySaved = /- اسمي محمد وأبرمج بـ Dart/.test((await own()).files["memory.md"] || "");
+      await ask("اقترح مشروعًا"); results.memoryUsed = /اسمي محمد وأبرمج بـ Dart/.test((await last())[0].content);
+      await sleep(3300); f = (await own()).files;
+      results.chatInGitHub = chatFiles(f).length === 2 && chatFiles(f).some(p => /اقترح مشروعًا/.test(f[p]));
+      results.notInFirestore = Object.keys((await hook("")).docs[uid]).length === 1;
+      // ملف معرفي من الإعدادات
+      $("openSettingsSb").click(); await sleep(300); results.sectionShown = !$("brainSec").hidden && $("memList").children.length === 1;
+      const dt = new w.DataTransfer(); dt.items.add(new w.File(["منفذ خدمة أطلس هو 8443\nوكل النشر يوم الخميس"], "أطلس.md", { type: "text/markdown" })); dt.items.add(new w.File(["token = ghp_abcdefghij1234567890"], "bad.txt", { type: "text/plain" }));
+      $("knowFile").files = dt.files; $("knowFile").dispatchEvent(new w.Event("change")); await until(() => !$("knowAdd").disabled && $("knowList").children.length === 1, 4000);
+      results.knowledgeSaved = !!(await own()).files["knowledge/أطلس.md"]; results.secretRefused = !(await own()).files["knowledge/bad.txt"] && /مفتاح/.test($("brainStatus").textContent);
+      $("closeSettings").click(); await sleep(300);
+      await ask("ما هو منفذ خدمة أطلس؟"); results.knowledgeUsed = /8443/.test((await last())[0].content) && [...d.querySelectorAll(".kfile")].some(x => x.textContent === "أطلس.md");
+      await ask("اكتب لعبة الثعبان"); results.knowledgeNotForced = !/8443/.test((await last())[0].content);
+      // تعديل من موقع GitHub أو جهاز آخر يصل إلى التطبيق
+      await own("edit=" + encodeURIComponent("chats/far1~" + (Date.now() + 9e5) + '.json|{"title":"من جهاز آخر","messages":[{"role":"user","content":"سؤال"}]}'));
+      await sleep(3300); $("openSettingsSb").click(); await sleep(300); $("syncNow").click(); await until(() => LS("nma.chats").some(c => c.id === "far1"), 3000);
+      results.pulled = LS("nma.chats").some(c => c.id === "far1" && c.title === "من جهاز آخر");
+      await own("edit=" + encodeURIComponent(chatFiles((await own()).files).find(p => /far1/.test(p)) + "|")); $("syncNow").click(); await until(() => !LS("nma.chats").some(c => c.id === "far1"), 3000);
+      results.remoteDelete = !LS("nma.chats").some(c => c.id === "far1") && LS("nma.chats").length === 2;
+      // الحذف من التطبيق
+      $("closeSettings").click(); await sleep(300); $("menuBtn").click(); await sleep(300); w.confirm = () => true;
+      [...d.querySelectorAll("#chatList .chat-item")].find(x => /محادثة قديمة/.test(x.textContent)).querySelector(".del").click(); await sleep(3500);
+      results.deleted = !chatFiles((await own()).files).some(p => /old1/.test(p)) && !LS("nma.chats").some(c => c.id === "old1");
+      $("scrim").click(); await sleep(400);
+      // خروج ثم دخول المالك: لا تعود المحادثة المحذوفة من Firestore، وتُسترجع محادثة GitHub
+      $("openSettingsSb").click(); await sleep(300); $("logout").click(); await sleep(400);
+      results.wipedLocal = !LS("nma.chats").length && !(LS("nma.memory") || []).length && $("brainSec").hidden;
+      $("aEmail").value = "me@x.com"; $("aPass").value = "pass-1234"; $("authForm").dispatchEvent(new w.Event("submit", { cancelable: true }));
+      await until(() => (LS("nma.chats") || []).length > 0, 5000); await sleep(600);
+      results.restored = LS("nma.chats").length === 1 && LS("nma.chats")[0].messages.length >= 4 && LS("nma.memory").length === 1;
+      // مستخدم آخر: لا دماغ ولا بيانات المالك، ومحادثاته في Firestore
+      $("openSettingsSb").click(); await sleep(300); $("logout").click(); await sleep(400);
+      const n0 = (await own()).commits, u2 = await login("زائر", "guest@x.com"); $("vCheck").click(); await until(() => $("auth").hidden, 3000);
+      await ask("تذكّر أن هذا سر"); await sleep(3300); $("openSettingsSb").click(); await sleep(300);
+      results.guestIsolated = $("brainSec").hidden && (await own()).commits === n0 && !/اسمي محمد/.test((await last())[0].content) && Object.keys((await hook("")).docs[u2] || {}).length === 1;
+      $("logout").click(); await sleep(300); $("aEmail").value = "me@x.com"; $("aPass").value = "pass-1234"; $("authForm").dispatchEvent(new w.Event("submit", { cancelable: true }));
+      await until(() => $("auth").hidden && LS("nma.cloud") === "github", 4000); await sleep(500); $("openSettingsSb").click(); await sleep(300); $("brainSec").scrollIntoView();
     }
     if (S === "features") {
       // 1) لغة الردود (الدارجة) + تاريخ اليوم في التعليمات
