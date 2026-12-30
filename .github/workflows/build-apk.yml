@@ -3,6 +3,7 @@ name: Build APK
 on:
   push:
     branches: [main]
+    paths-ignore: ["nma-lm/**", "ml/**", "tools/**", "**.md"]   # تعديلات النموذج والتوثيق لا تحتاج بناء APK
   workflow_dispatch:
 
 permissions:

@@ -39,18 +39,24 @@ class CharTokenizer:
 
 # ---------------------------------------------------------------- BPE من الصفر
 _PRE = re.compile(r" ?[^\s]+|\s")       # كلمة مع مسافة سابقة اختيارية، أو أي فراغ منفرد (يغطي كل النص بلا فقد)
+# v2 (للنص والكود معًا، على طريقة GPT-2): الحروف والأرقام والرموز والفراغات مجموعات منفصلة،
+# والمسافات المتتالية (المسافة البادئة في الكود) مجموعة واحدة فتصير رمزًا واحدًا بعد التدريب.
+_PRE2 = re.compile(r" ?[^\W\d_]+| ?\d{1,3}| ?_+| ?[^\s\w]+|\s+(?!\S)|\s+")
 UNK_CH = "\ufffd"
+# حروف تبقى في المفردات دائمًا مهما ندرت: كل ASCII المطبوع (ضروري للكود) والسطر الجديد والجدولة
+ALWAYS = [chr(i) for i in range(32, 127)] + ["\n", "\t"]
 
 
-def pretokenize(text):
-    return _PRE.findall(text)
+def pretokenize(text, pre="v1"):
+    return (_PRE2 if pre == "v2" else _PRE).findall(text)
 
 
 class BPETokenizer:
     """Byte-Pair Encoding على مستوى الحروف: يدمج الأزواج الأكثر تكرارًا فتصير الكلمات الشائعة رمزًا واحدًا.
     لذلك يرى النموذج سياقًا أطول بنفس عدد الرموز. الترميز عكوس تمامًا لأي نص (الحروف النادرة تصير UNK فقط)."""
 
-    def __init__(self, alphabet, merges):
+    def __init__(self, alphabet, merges, pre="v1"):
+        self.pre = pre
         self.alphabet = list(alphabet)
         self.merges = [tuple(m) for m in merges]
         self.rank = {m: i for i, m in enumerate(self.merges)}
@@ -97,6 +103,49 @@ class BPETokenizer:
             pairs.pop(best, None)
         return cls(alphabet, merges)
 
+    @classmethod
+    def train_fast(cls, word_counts, char_counts, vocab_size=16000, min_count=20, min_pair=2, pre="v2", log=None):
+        """نفس خوارزمية BPE لكن بكومة (heap) بدل البحث عن الأكبر في كل دمج، فيصلح لمفردات كبيرة ونص بمئات الميغابايتات.
+        word_counts: {كلمة بعد pretokenize: تكرارها}. عند التعادل يُختار الزوج الأصغر ترتيبًا (حتمي)."""
+        import heapq
+        keep = {c for c, n in char_counts.items() if n >= min_count and c != UNK_CH} | set(ALWAYS)
+        alphabet = sorted(keep, key=lambda c: (-char_counts.get(c, 0), c))
+        alpha = set(alphabet)
+        words = [[[c if c in alpha else UNK_CH for c in w], n] for w, n in word_counts.items()]
+        pairs, where = Counter(), defaultdict(set)
+        for wi, (syms, n) in enumerate(words):
+            for pr in zip(syms, syms[1:]):
+                pairs[pr] += n; where[pr].add(wi)
+        heap = [(-c, pr) for pr, c in pairs.items()]; heapq.heapify(heap)
+        merges, have = [], set([UNK_CH] + alphabet)
+        while len(have) < vocab_size and heap:
+            c, best = heapq.heappop(heap)
+            if pairs.get(best, 0) != -c:              # قيمة قديمة في الكومة
+                continue
+            if -c < min_pair:
+                break
+            merges.append(best); have.add(best[0] + best[1]); touched = set()
+            for wi in list(where.pop(best, ())):
+                syms, n = words[wi]
+                for pr in zip(syms, syms[1:]):
+                    pairs[pr] -= n; touched.add(pr)
+                out, i = [], 0
+                while i < len(syms):
+                    if i + 1 < len(syms) and syms[i] == best[0] and syms[i + 1] == best[1]:
+                        out.append(best[0] + best[1]); i += 2
+                    else:
+                        out.append(syms[i]); i += 1
+                words[wi][0] = out
+                for pr in zip(out, out[1:]):
+                    pairs[pr] += n; where[pr].add(wi); touched.add(pr)
+            pairs.pop(best, None)
+            for pr in touched:
+                v = pairs.get(pr, 0)
+                if v > 0: heapq.heappush(heap, (-v, pr))
+                elif pr in pairs: del pairs[pr]
+            if log and len(merges) % 2000 == 0: log(f"BPE: {len(merges)} دمج")
+        return cls(alphabet, merges, pre)
+
     def _word(self, w):
         r = self._cache.get(w)
         if r is not None:
@@ -118,13 +167,13 @@ class BPETokenizer:
                     out.append(syms[i]); i += 1
             syms = out
         r = [self.index[t] for t in syms]
-        if len(self._cache) < 500000:
+        if len(self._cache) < 2000000:
             self._cache[w] = r
         return r
 
     def encode(self, s):
         out = []
-        for w in pretokenize(s):
+        for w in pretokenize(s, self.pre):
             out.extend(self._word(w))
         return out
 
@@ -136,12 +185,12 @@ class BPETokenizer:
         return len(self.tokens)
 
     def to_json(self):
-        return json.dumps({"type": "bpe", "alphabet": self.alphabet, "merges": [list(m) for m in self.merges]}, ensure_ascii=False)
+        return json.dumps({"type": "bpe", "pre": self.pre, "alphabet": self.alphabet, "merges": [list(m) for m in self.merges]}, ensure_ascii=False)
 
     @classmethod
     def from_json(cls, s):
         d = json.loads(s) if isinstance(s, str) else s
-        return cls(d["alphabet"], d["merges"])
+        return cls(d["alphabet"], d["merges"], d.get("pre", "v1"))
 
 
 def load_tokenizer(s):
